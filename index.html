@@ -87,6 +87,8 @@ body.voice-on .scroll-content .w.read{opacity:.4;transition:opacity .3s}
 }
 .cloud-pill.show{display:block}
 .cloud-pill.warn{background:rgba(180,110,0,.92)}
+.remote-pill{position:fixed;top:12px;left:12px;z-index:60;display:none;padding:5px 10px;border-radius:14px;font-size:12px;background:rgba(40,40,40,.85);color:#fff;cursor:pointer}
+.remote-pill.show{display:block}.remote-pill.ok{background:rgba(30,130,60,.9)}.remote-pill.warn{background:rgba(180,110,0,.92)}
 .cloud-pill.ok{background:rgba(30,130,60,.92)}
 .cloud-input{width:100%;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,.08);color:var(--text);font-size:13px;box-sizing:border-box}
 
@@ -253,6 +255,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
   <span class="rec-timer" id="recTimer">00:00</span>
 </div>
 <div class="cloud-pill" id="cloudPill"></div>
+<div class="remote-pill" id="remotePill" onclick="openSettings()"></div>
 
 <!-- GUIDE LINE -->
 <div class="guide-line" id="guideLine"></div>
@@ -458,6 +461,21 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
     </div>
     <div id="recTestResult" style="font-size:12px;opacity:.8;min-height:16px"></div>
 
+    <h3 style="margin-top:24px">📡 Phone as Remote</h3>
+    <div style="padding:4px 0 8px;font-size:12px;opacity:.7;line-height:1.5">
+      Read the script on your phone and press ⏺ there — the Mac records with its webcam and mic (C922 + Yeti) and saves to the folder above.
+      <details style="margin-top:4px"><summary style="cursor:pointer">How</summary>
+      1. On the Mac: tap <b>Make this Mac the recorder</b> (camera turns on).<br>
+      2. On the phone: tap <b>Control the Mac</b>.<br>
+      3. Press ⏺ on the phone to start, ⏹ to stop. The phone shows REC and the timer from the Mac.</details>
+    </div>
+    <div style="display:flex;gap:8px;padding:4px 0 8px;flex-wrap:wrap">
+      <button class="btn-secondary" onclick="remoteStartMac()" id="remoteMacBtn" style="padding:8px 14px;border:none;border-radius:8px;cursor:pointer">🖥️ Make this Mac the recorder</button>
+      <button class="btn-secondary" onclick="remoteStartPhone()" id="remotePhoneBtn" style="padding:8px 14px;border:none;border-radius:8px;cursor:pointer">📱 Control the Mac</button>
+      <button class="btn-secondary" onclick="remoteStop()" id="remoteOffBtn" style="padding:8px 14px;border:none;border-radius:8px;cursor:pointer;display:none">✖ Turn off remote</button>
+    </div>
+    <div id="remoteInfo" style="font-size:12px;opacity:.8;min-height:16px"></div>
+
     <div style="margin-top:16px;text-align:center">
       <button class="btn-secondary" onclick="resetSettings()" style="padding:8px 20px;border:none;border-radius:8px;cursor:pointer">
         Reset Defaults
@@ -486,6 +504,8 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 </div>
 
 <script>
+// Phone-as-remote state (declared first: used by recording code in later scripts)
+var remote = { role: null, room: null, since: 0, macRec: false, macStart: 0, lastSeen: 0, timer: null, quiet: false };
 // =============================================
 // DATABASE (IndexedDB)
 // =============================================
@@ -964,6 +984,7 @@ function switchCamera(facingMode) {
 // VIDEO RECORDING
 // =============================================
 async function toggleRecording() {
+  if (remote.role === 'phone') return remotePhoneToggle();
   if (isRecording) {
     stopRecording();
   } else {
@@ -1097,6 +1118,7 @@ function setCloudStatus(text, kind, autoHideMs) {
   if (!el) return;
   clearTimeout(pillTimer);
   el.textContent = text; el.className = 'cloud-pill show ' + (kind || '');
+  if (remote.role === 'mac' && !remote.quiet) remoteSend('note', { text, kind: kind || '' });
   if (autoHideMs) pillTimer = setTimeout(() => el.classList.remove('show'), autoHideMs);
 }
 function updateCloudBadge() {
@@ -1435,6 +1457,7 @@ async function startRecording() {
     mediaRecorder.start(REC_SLICE_MS);
     isRecording = true;
     recStartTime = Date.now();
+    if (remote.role === 'mac') remoteSend('status', remoteMacStatus());
     keepScreenOn();
     if (recSessionCloud) setCloudStatus('☁️ Saving live to server ✓');
     else {
@@ -1462,6 +1485,7 @@ function stopRecording() {
   }
   isRecording = false;
   clearInterval(recTimerInterval);
+  if (remote.role === 'mac') remoteSend('status', remoteMacStatus());
 
   document.getElementById('recBtn').classList.remove('recording');
   document.getElementById('recBtn').textContent = '⏺';
@@ -1506,6 +1530,7 @@ async function testCloud() {
     const j = await r.json();
     out.textContent = `✅ Connected — ${j.recordings.length} recordings on the server`;
     resumeRecordings();
+  remoteUI(); remoteResume();
   } catch (e) { out.textContent = '❌ Cannot reach the server'; }
 }
 function openRecordingsList() {
@@ -1936,6 +1961,156 @@ if ('serviceWorker' in navigator) {
       safeReload();
     });
   });
+}
+
+// =============================================
+// PHONE AS REMOTE — phone's ⏺ controls the Mac recorder (via the Ryzen relay)
+// =============================================
+function remoteBase() { return cloudCfg().url; }
+function remotePill(text, kind) {
+  const el = document.getElementById('remotePill');
+  if (!text) { el.className = 'remote-pill'; return; }
+  el.textContent = text; el.className = 'remote-pill show ' + (kind || '');
+}
+function remoteUI() {
+  const on = !!remote.role;
+  document.getElementById('remoteOffBtn').style.display = on ? '' : 'none';
+  document.getElementById('remoteMacBtn').style.display = on ? 'none' : '';
+  document.getElementById('remotePhoneBtn').style.display = on ? 'none' : '';
+  const info = document.getElementById('remoteInfo');
+  if (remote.role === 'mac') info.textContent = '🖥️ This Mac is the recorder. On the phone open Settings → 📱 Control the Mac.';
+  else if (remote.role === 'phone') info.textContent = '📱 This phone controls the Mac. ⏺ starts/stops the Mac recording.';
+  else info.textContent = '';
+}
+async function remoteSend(type, data) {
+  if (!remote.room) return false;
+  try {
+    const r = await fetch(`${remoteBase()}/remote/${remote.room}/send`, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ from: remote.role, type, data }) });
+    return r.ok;
+  } catch (e) { return false; }
+}
+async function remoteLoop(role, room) {
+  let fails = 0;
+  while (remote.role === role && remote.room === room) {
+    try {
+      const r = await fetch(`${remoteBase()}/remote/${room}/poll?since=${remote.since}&for=${role}`, { cache: 'no-store' });
+      if (r.status === 404) { setCloudStatus('📡 Remote link closed — set it up again in Settings', 'warn', 8000); remoteStop(true); return; }
+      const j = await r.json();
+      fails = 0;
+      remote.lastSeen = j.otherSeen ? Date.now() - (j.now - j.otherSeen) : 0;
+      for (const m of j.msgs) { remote.since = Math.max(remote.since, m.n); try { await remoteHandle(m); } catch (e) { console.warn('remote msg', e); } }
+      remoteRefresh();
+    } catch (e) {
+      fails++; remotePill('📡 No internet — retrying…', 'warn');
+      await new Promise(res => setTimeout(res, Math.min(10000, 1000 * fails)));
+    }
+  }
+}
+function remoteMacStatus() {
+  return { rec: !!isRecording, start: isRecording ? recStartTime : 0, cam: !!cameraOn, now: Date.now() };
+}
+async function remoteHandle(m) {
+  if (remote.role === 'mac') {
+    if (m.type === 'start' && !isRecording) { await startRecording(); }
+    else if (m.type === 'stop' && isRecording) { stopRecording(); }
+    if (['start', 'stop', 'hello', 'ping'].includes(m.type)) remoteSend('status', remoteMacStatus());
+  } else if (remote.role === 'phone') {
+    if (m.type === 'status') {
+      const d = m.data || {};
+      remote.macRec = !!d.rec;
+      remote.macStart = d.rec ? Date.now() - Math.max(0, (d.now || 0) - (d.start || 0)) : 0;
+      remotePhoneRecUI();
+    } else if (m.type === 'note' && m.data && m.data.text) {
+      setCloudStatus('🖥️ ' + m.data.text, m.data.kind, 6000);
+    }
+  }
+}
+function remoteRefresh() {
+  const ok = remote.lastSeen && Date.now() - remote.lastSeen < 40000;
+  if (remote.role === 'mac') remotePill(ok ? '📡 Phone connected' : '📡 Recorder — waiting for phone', ok ? 'ok' : '');
+  if (remote.role === 'phone') remotePill(ok ? (remote.macRec ? '🖥️ Mac recording' : '🖥️ Mac ready') : '🖥️ Mac not answering', ok ? 'ok' : 'warn');
+}
+// ---- Mac side ----
+async function remoteStartMac() {
+  const c = cloudCfg();
+  if (!c.token) { alert('Put the access code in Settings → Server connection first.'); return; }
+  // This click lets the browser open the camera, mic and save folder without asking again later
+  if (FS_SUPPORTED) { if (!(await fsGetDir())) await chooseSaveFolder(); await ensureSaveFolderPermission(); }
+  if (!cameraOn) await startCamera();
+  try { const a = await openRecordingAudio(); a.getTracks().forEach(t => t.stop()); } catch (e) {}
+  try { closeRecordingAudio(); } catch (e) {}
+  try {
+    const r = await fetch(`${c.url}/remote/open`, { method: 'POST', headers: { 'X-TP-Token': c.token } });
+    if (!r.ok) throw new Error('server said ' + r.status);
+    remote.room = (await r.json()).room;
+  } catch (e) { alert('Could not reach the server: ' + e.message); return; }
+  remote.role = 'mac'; remote.since = 0;
+  localStorage.setItem('tp_remote', JSON.stringify({ role: 'mac', room: remote.room }));
+  keepScreenOn();
+  remoteUI(); remoteRefresh();
+  clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('status', remoteMacStatus()); remoteRefresh(); }, 15000);
+  remoteSend('status', remoteMacStatus());
+  remoteLoop('mac', remote.room);
+}
+// ---- Phone side ----
+async function remoteStartPhone(room) {
+  const c = cloudCfg();
+  if (!room) {
+    if (!c.token) { alert('Put the access code in Settings → Server connection first.'); return; }
+    try {
+      const r = await fetch(`${c.url}/remote/latest`, { headers: { 'X-TP-Token': c.token } });
+      const j = await r.json();
+      if (!j.room) { alert('No Mac recorder found. On the Mac open Settings → 🖥️ Make this Mac the recorder, then try again.'); return; }
+      room = j.room;
+    } catch (e) { alert('Could not reach the server.'); return; }
+  }
+  if (isRecording) stopRecording();
+  remote.role = 'phone'; remote.room = room; remote.since = 0;
+  localStorage.setItem('tp_remote', JSON.stringify({ role: 'phone', room }));
+  remoteUI(); remotePill('🖥️ Connecting to Mac…');
+  clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('ping'); remoteRefresh(); }, 15000);
+  remoteSend('hello');
+  remoteLoop('phone', room);
+  setCloudStatus('📱 Connected — ⏺ now records on the Mac', 'ok', 5000);
+}
+async function remotePhoneToggle() {
+  const want = remote.macRec ? 'stop' : 'start';
+  setCloudStatus(want === 'start' ? '🖥️ Asking the Mac to start…' : '🖥️ Asking the Mac to stop…', '', 4000);
+  if (!(await remoteSend(want))) setCloudStatus('⚠️ Could not reach the Mac — check internet', 'warn', 6000);
+  if (want === 'start') keepScreenOn(); else releaseWakeLock();
+}
+let remoteRecTimer = null;
+function remotePhoneRecUI() {
+  const btn = document.getElementById('recBtn'), ind = document.getElementById('recIndicator');
+  clearInterval(remoteRecTimer);
+  if (remote.macRec) {
+    btn.classList.add('recording'); btn.textContent = '⏹'; ind.classList.add('show');
+    const tick = () => { recStartTime = remote.macStart; updateRecTimer(); };
+    tick(); remoteRecTimer = setInterval(tick, 1000);
+  } else {
+    btn.classList.remove('recording'); btn.textContent = '⏺'; ind.classList.remove('show');
+  }
+  remoteRefresh();
+}
+function remoteStop(silent) {
+  const was = remote.role;
+  remote.role = null; remote.room = null; remote.macRec = false;
+  clearInterval(remote.timer); clearInterval(remoteRecTimer);
+  localStorage.removeItem('tp_remote');
+  if (was === 'phone') remotePhoneRecUI();
+  remotePill(''); remoteUI();
+  if (!silent) setCloudStatus('📡 Remote turned off', '', 3000);
+}
+function remoteResume() {
+  try {
+    const hm = /[#&]remote=([A-Za-z0-9]{20,40})/.exec(location.hash || '');
+    if (hm) { history.replaceState(null, '', location.pathname + location.search); return remoteStartPhone(hm[1]); }
+    const saved = JSON.parse(localStorage.getItem('tp_remote') || 'null');
+    if (saved && saved.role === 'phone' && saved.room) return remoteStartPhone(saved.room);
+    // The Mac needs one click again after a reload (the browser asks for camera/folder only on a click)
+    if (saved && saved.role === 'mac') { localStorage.removeItem('tp_remote'); setCloudStatus('📡 Recorder mode was on — open Settings and tap 🖥️ Make this Mac the recorder again', 'warn', 10000); }
+  } catch (e) {}
 }
 
 // =============================================

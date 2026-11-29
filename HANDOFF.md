@@ -130,3 +130,26 @@ To update the server: copy `server/server.js` to the Ryzen path above, then
   to waiting on the phone until it's back.
 - iPhone: the app must stay open on screen while recording (iOS stops the camera in the background).
 - Stray DNS record `rec.aistaff.click.marga.biz` was created by mistake — delete it in Cloudflare.
+
+## 2026-11-29 — Recordings out of sync after jumping ahead (fixed on the Mac)
+- Cause: Chrome's MediaRecorder writes fragmented MP4 (moof chunks, no index). Timestamps are fine (checked), but players
+  cannot seek into it accurately, so after skipping ahead sound and picture look out of sync.
+- Fix: `/Volumes/Wotg Drive Mike/obs/fix_recordings.py`, run every 2 min by launchd (`~/Library/LaunchAgents/com.wotg.fix-recordings.plist`).
+  Finished fragmented MP4s in Raw Videos (unchanged 3 min, not open) are remuxed with `ffmpeg -c copy -movflags +faststart`
+  (no quality loss), checked, and the original kept in `Raw Videos/_originals/`. Log: `Raw Videos/_originals/fix_recordings.log`.
+
+## 2026-11-29 — Phone as remote (read on iPhone, record on the Mac)
+Mike reads the script on the iPhone; pressing ⏺ there makes the **Mac** record with the C922 webcam + Yeti mic and save to Raw Videos (the Mac's normal save folder).
+
+How to use (Settings → 📡 Phone as Remote):
+1. Mac (Chrome, the teleprompter window): tap **🖥️ Make this Mac the recorder**. This click turns on the camera and confirms the save folder + mic so later starts need no clicks.
+2. iPhone: tap **📱 Control the Mac** (finds the Mac's room through the server using the access code). A link `#remote=<room>` also works.
+3. ⏺ / ⏹ on the phone (or the Bluetooth clicker's record key) start/stop the Mac. The phone shows REC + the Mac's timer, and the Mac's messages (e.g. "💾 Saved to Raw Videos") pop up on the phone. Top-left badge shows the link state.
+- The phone does NOT record itself while in remote mode. "✖ Turn off remote" goes back to normal.
+- After the Mac page reloads, tap the Mac button again (browser needs a click for camera/folder). The phone reconnects by itself.
+
+Server (`server/server.js` = `/srv/apps/teleprompter-recorder/server.js`): new relay, rooms kept in memory (closed after 12 h idle, gone if the service restarts):
+- `POST /remote/open` (token) → `{room}`; `GET /remote/latest` (token) → newest room whose Mac polled in the last 60 s
+- `POST /remote/<room>/send` `{from,type,data}`; `GET /remote/<room>/poll?since=n&for=mac|phone` (long-poll 25 s). Room id is a 28-char random secret, so these two need no token.
+- Messages: phone→mac `start`, `stop`, `hello`, `ping`; mac→phone `status {rec,start,cam,now}` (every 15 s and on every change), `note {text,kind}` (copy of the Mac's status pill).
+Client code: `PHONE AS REMOTE` section in index.html; `var remote` state at the top of the first script. Tested end-to-end in two headless Chrome windows (start, timer, stop, file saved). SW cache v22.

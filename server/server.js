@@ -12,7 +12,9 @@
 //   PUT  /scripts/<id>                       save/replace a script (JSON body)
 //   DELETE /scripts/<id>                     move a script to .trash (never really deleted)
 //
-// Every request except /health needs the token (header X-TP-Token or ?token=).
+//   /remote/...                              phone remote for the Mac recorder (see below)
+//
+// Every request except /health and /remote/<room>/... needs the token (header X-TP-Token or ?token=).
 
 const http = require('http');
 const fs = require('fs');
@@ -28,6 +30,48 @@ const PARTS = path.join(DIR, '.incoming');
 const SCRIPTS = process.env.SCRIPTS_DIR || path.join(process.env.HOME, 'repos', 'teleprompter-scripts');
 fs.mkdirSync(path.join(SCRIPTS, '.trash'), { recursive: true });
 const okScriptId = id => /^[A-Za-z0-9_-]{3,80}$/.test(id || '');
+
+// ---- Phone remote: the phone's Record button controls the Mac recorder ----
+// The Mac opens a "room" (needs the token). The room id is a long random secret,
+// so the phone only needs the room link (shown as a QR code on the Mac).
+//   POST /remote/open                         -> {room}
+//   POST /remote/<room>/send  {from,type,data} -> {n}
+//   GET  /remote/<room>/poll?since=<n>&for=mac|phone   (waits up to 25 s)
+const rooms = new Map();
+function roomGet(id) { const r = rooms.get(id); if (r) r.seen = Date.now(); return r; }
+setInterval(() => { const cut = Date.now() - 12 * 3600e3; for (const [k, r] of rooms) if (r.seen < cut) rooms.delete(k); }, 600e3).unref();
+function wakeRoom(r) { const w = r.waiters; r.waiters = []; w.forEach(f => f()); }
+async function handleRemote(req, res, url) {
+  const m = /^\/remote\/([A-Za-z0-9]{20,40})\/(send|poll)$/.exec(url.pathname);
+  if (!m) return json(res, 404, { error: 'not found' });
+  const r = roomGet(m[1]);
+  if (!r) return json(res, 404, { error: 'room closed — open Recorder mode on the Mac again' });
+  if (m[2] === 'send' && req.method === 'POST') {
+    let b; try { b = JSON.parse(await readBody(req, 64 * 1024)); } catch (e) { return json(res, 400, { error: 'bad body' }); }
+    const from = b.from === 'mac' ? 'mac' : 'phone';
+    const msg = { n: ++r.n, from, type: String(b.type || '').slice(0, 40), data: b.data ?? null, t: Date.now() };
+    r.msgs.push(msg); if (r.msgs.length > 200) r.msgs.splice(0, r.msgs.length - 200);
+    r[from + 'Seen'] = Date.now();
+    wakeRoom(r);
+    return json(res, 200, { n: msg.n });
+  }
+  if (m[2] === 'poll' && req.method === 'GET') {
+    const since = parseInt(url.searchParams.get('since') || '0', 10) || 0;
+    const me = url.searchParams.get('for') === 'mac' ? 'mac' : 'phone';
+    r[me + 'Seen'] = Date.now();
+    const other = me === 'mac' ? 'phone' : 'mac';
+    const pick = () => r.msgs.filter(x => x.n > since && x.from !== me);
+    const reply = () => json(res, 200, { n: r.n, msgs: pick(), otherSeen: r[other + 'Seen'] || 0, now: Date.now() });
+    if (pick().length) return reply();
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(tm); r.waiters = r.waiters.filter(f => f !== finish); reply(); };
+    const tm = setTimeout(finish, 25000);
+    r.waiters.push(finish);
+    req.on('close', () => { if (!done) { done = true; clearTimeout(tm); r.waiters = r.waiters.filter(f => f !== finish); } });
+    return;
+  }
+  return json(res, 405, { error: 'method' });
+}
 
 async function readBody(req, max) {
   let size = 0; const parts = [];
@@ -172,7 +216,18 @@ http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     if (url.pathname === '/health') return json(res, 200, { ok: true });
+    if (/^\/remote\/[A-Za-z0-9]{20,40}\//.test(url.pathname)) return handleRemote(req, res, url);
     if (!tokenOk(req, url)) return json(res, 401, { error: 'wrong or missing token' });
+    if (url.pathname === '/remote/latest' && req.method === 'GET') {
+      let best = null;
+      for (const [k, r] of rooms) if ((r.macSeen || 0) > Date.now() - 60000 && (!best || r.macSeen > best.macSeen)) best = { room: k, macSeen: r.macSeen };
+      return json(res, 200, { room: best ? best.room : null });
+    }
+    if (url.pathname === '/remote/open' && req.method === 'POST') {
+      const room = crypto.randomBytes(18).toString('hex').slice(0, 28);
+      rooms.set(room, { n: 0, msgs: [], waiters: [], seen: Date.now(), macSeen: Date.now() });
+      return json(res, 200, { room });
+    }
 
     if (req.method === 'PUT' && url.pathname === '/chunk') {
       if (!okId(q('id')) || !okSeq(q('seq'))) return json(res, 400, { error: 'bad id or seq' });
