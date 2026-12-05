@@ -310,10 +310,11 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 
 <!-- BOTTOM CONTROLS -->
 <div class="bottom-bar" id="bottomBar">
-  <button onclick="resetScroll()" title="Reset">⏮</button>
+  <button onclick="userReset()" title="Back to the top (your spot is bookmarked)">⏮</button>
   <button onclick="nudge(-1)" title="Back">⏪</button>
   <button class="play-btn" onclick="togglePlay()" id="playBtn" title="Play/Pause">▶</button>
   <button onclick="nudge(1)" title="Forward">⏩</button>
+  <button onclick="gotoBookmark()" id="bmBtn" title="Bookmark: jump back to where you stopped">🔖</button>
   <button class="rec-btn" onclick="toggleRecording()" id="recBtn" title="Record">⏺</button>
   <button onclick="toggleToolbar()" title="Toggle UI">👁</button>
 </div>
@@ -741,11 +742,68 @@ function startScroll() {
 function stopScroll() { if (animFrame) cancelAnimationFrame(animFrame); }
 
 function togglePlay() {
+  if (remote.role === 'phone') { toggleVoiceFollow(); return; } // ▶/⏸ on the phone = Mac listening on/off
   if (voiceOn) { toggleVoicePause(); return; }
   isPlaying = !isPlaying;
   document.getElementById('playBtn').textContent = isPlaying ? '⏸' : '▶';
   if (isPlaying) startScroll(); else stopScroll();
 }
+
+// ---- Bookmarks + "where am I" -------------------------------------------------
+// posIdx = the word you're on. A bookmark (per script) is saved when you stop recording, pause
+// voice follow, close the app, or go BACK (rewind/scroll up/⏮) — so 🔖 brings you back there.
+let posIdx = 0, manualTimer = null;
+function bmKey() { return currentScriptId ? 'tp_bm_' + currentScriptId : null; }
+function bmGet() { const k = bmKey(); return k ? (parseInt(localStorage.getItem(k) || '0', 10) || 0) : 0; }
+function bmSave(i, announce) {
+  const k = bmKey(); if (!k || !(i > 3)) return;
+  localStorage.setItem(k, String(i));
+  if (announce) setCloudStatus('🔖 Bookmarked where you were — tap 🔖 to come back', 'ok', 4000);
+}
+function guideWordIdx() {
+  if (!scriptWords.length) return 0;
+  const guideY = vRect(document.getElementById('guideLine')).top;
+  return Math.max(0, scriptWords.findIndex(w => vRect(w.el).bottom >= guideY));
+}
+// Put word i on the blue line (and tell voice follow to continue from there)
+function jumpToWord(i) {
+  if (!scriptWords.length) return;
+  i = Math.max(0, Math.min(scriptWords.length - 1, i | 0));
+  if (isPlaying) togglePlay();
+  voiceTarget = scrollY;
+  voiceMoveTo(Math.max(0, i - 1)); voiceIdx = i; posIdx = i;
+  scriptWords.forEach((w, k) => w.el.classList.toggle('read', k < i));
+}
+// After you move the text by hand: remember the spot you left (if you went back) and re-aim voice follow
+function manualMoved() {
+  clearTimeout(manualTimer);
+  manualTimer = setTimeout(() => {
+    if (!scriptWords.length) return;
+    const i = guideWordIdx();
+    if (i < posIdx - 3) bmSave(posIdx, true);
+    voiceIdx = i; posIdx = i; voiceTarget = scrollY;
+    scriptWords.forEach((w, k) => w.el.classList.toggle('read', k < i));
+    if (remote.role === 'phone') remoteSend('seek', { idx: i }); // the Mac listens from here now
+    if (remote.role === 'mac') remoteSendPos();
+  }, 350);
+}
+function gotoBookmark() {
+  const b = bmGet();
+  if (!b) { bmSave(Math.max(posIdx, guideWordIdx()), false); setCloudStatus('🔖 Bookmark set here', 'ok', 3000); return; }
+  const here = Math.max(posIdx, 0);
+  jumpToWord(b);
+  if (Math.abs(here - b) > 3) localStorage.setItem(bmKey(), String(b)); // keep it
+  setCloudStatus('🔖 Back to your bookmark', 'ok', 2500);
+  if (remote.role === 'phone') remoteSend('seek', { idx: b });
+}
+function userReset() {
+  bmSave(Math.max(posIdx, guideWordIdx()), posIdx > 3);
+  resetScroll(); posIdx = 0;
+  if (remote.role === 'phone') remoteSend('seek', { idx: 0 });
+  if (remote.role === 'mac') remoteSendPos();
+}
+addEventListener('pagehide', () => bmSave(posIdx));
+document.addEventListener('visibilitychange', () => { if (document.hidden) bmSave(posIdx); });
 
 function resetScroll() {
   isPlaying = false; stopScroll(); scrollY = 0;
@@ -768,6 +826,7 @@ function nudge(dir) {
   const lines = s.nudgeSize || 1; // how many lines per nudge press
   scrollY = Math.max(0, scrollY + s.fontSize * s.lineHeight * lines * dir);
   applyTransform();
+  manualMoved();
 }
 
 function applyTransform() {
@@ -834,8 +893,9 @@ function locateSpoken(spoken) {
   if (!spoken.length || !scriptWords.length) return -1;
   const tail = spoken.slice(-6);
   const last = tail[tail.length - 1];
-  const from = Math.max(0, voiceIdx - 8), to = Math.min(scriptWords.length - 1, voiceIdx + 40);
-  let best = -1, bestScore = -1e9;
+  // Look a little back and ahead normally; up to ~400 words back for a retake (needs a strong match)
+  const from = Math.max(0, voiceIdx - 400), to = Math.min(scriptWords.length - 1, voiceIdx + 40);
+  let best = -1, bestScore = -1e9, bestRaw = 0;
   for (let end = from; end <= to; end++) {
     if (!wordsMatch(last, scriptWords[end].n)) continue;   // must land exactly on the last word said
     let score = 1, s = tail.length - 2, k = end - 1;
@@ -844,14 +904,16 @@ function locateSpoken(spoken) {
       else if (s > 0 && wordsMatch(tail[s - 1], scriptWords[k].n)) { score -= 0.3; s--; } // misheard word
       else { score -= 0.5; k--; }                                                       // script word skipped
     }
-    const adj = score - Math.abs(end - voiceIdx) / 50; // nearer to where you are wins ties
-    if (adj > bestScore) { bestScore = adj; best = end; }
+    const farBack = end < voiceIdx - 8;
+    if (farBack && score < 4.5) continue;                 // retake: needs ~5 words in a row to jump back
+    const adj = score - Math.abs(end - voiceIdx) / (farBack ? 400 : 50); // nearer to where you are wins ties
+    if (adj > bestScore) { bestScore = adj; best = end; bestRaw = score; }
   }
   if (best < 0) return -1;
   const needed = tail.length >= 3 ? 1.5 : 1;
-  if (bestScore < needed) return -1;
-  if (best < voiceIdx - 1 && bestScore < 3) return -1; // only go back on a strong match
-  if (best > voiceIdx + 6 && bestScore < 3) return -1;  // only jump ahead on a strong match
+  if (bestRaw < needed) return -1;
+  if (best < voiceIdx - 1 && bestRaw < 3) return -1; // only go back on a strong match
+  if (best > voiceIdx + 6 && bestRaw < 3) return -1;  // only jump ahead on a strong match
   return best;
 }
 
@@ -863,6 +925,7 @@ function remoteSendPos() { // Mac: tell the phone which word you're on (at most 
 function voiceMoveTo(idx) {
   idx = Math.max(0, Math.min(scriptWords.length - 1, idx));
   if (remote.role === 'mac') setTimeout(remoteSendPos, 0);
+  posIdx = idx + 1;
   for (let i = Math.min(voiceIdx, idx); i < scriptWords.length && i <= Math.max(voiceIdx, idx); i++) {
     scriptWords[i].el.classList.toggle('read', i <= idx);
   }
@@ -936,7 +999,9 @@ function voiceNudge(dir) {
   else { while (i > 0 && lineTop(i) >= cur) i--; const t = lineTop(i); while (i > 0 && lineTop(i - 1) === t) i--; }
   voiceIdx = i;
   scriptWords.forEach((w, k) => w.el.classList.toggle('read', k < i));
-  voiceMoveTo(Math.max(0, i - 1)); voiceIdx = i;
+  if (dir < 0 && posIdx > i + 3) bmSave(posIdx, true);
+  voiceMoveTo(Math.max(0, i - 1)); voiceIdx = i; posIdx = i;
+  if (remote.role === 'phone') remoteSend('seek', { idx: i });
 }
 
 function startVoiceFollow() {
@@ -956,6 +1021,7 @@ function startVoiceFollow() {
 }
 
 function stopVoiceFollow() {
+  if (voiceOn) bmSave(posIdx);
   voiceOn = false; voicePaused = false;
   if (voiceRec) { voiceRec.onend = null; try { voiceRec.stop(); } catch (e) {} voiceRec = null; }
   document.body.classList.remove('voice-on');
@@ -968,7 +1034,7 @@ function stopVoiceFollow() {
 function toggleVoicePause() {
   voicePaused = !voicePaused;
   document.getElementById('playBtn').textContent = voicePaused ? '▶' : '⏸';
-  if (voicePaused) { if (voiceRec) { try { voiceRec.stop(); } catch (e) {} } setCloudStatus('🎤 Voice follow paused', 'warn', 3000); }
+  if (voicePaused) { bmSave(posIdx); if (voiceRec) { try { voiceRec.stop(); } catch (e) {} } setCloudStatus('🎤 Voice follow paused', 'warn', 3000); }
   else { if (voiceRec) { try { voiceRec.start(); } catch (e) {} } setCloudStatus('🎤 Listening…', 'ok', 2000); }
 }
 
@@ -1622,6 +1688,7 @@ async function startRecording() {
 }
 
 function stopRecording() {
+  bmSave(posIdx);
   if (mediaRecorder && mediaRecorder.state !== 'inactive') {
     mediaRecorder.stop();
   }
@@ -1722,12 +1789,16 @@ function loadScriptToPrompter(script) {
   renderScriptWords(el, script.text);
   resetScroll();
   document.title = script.title + ' — WOTG Teleprompter';
+  posIdx = 0;
+  const bm = bmGet();
+  if (bm > 0 && remote.role !== 'phone') setTimeout(() => { jumpToWord(bm); setCloudStatus('🔖 Continuing where you stopped — ⏮ to start from the top', 'ok', 5000); }, 80);
   if (remote.role === 'mac') setTimeout(remoteSendScript, 0);
 }
 // Mac recorder: send the script that is open to the phone so the phone shows the same text
 async function remoteSendScript() {
   if (remote.role !== 'mac' || !currentScriptId) return;
-  try { const sc = await dbGet(currentScriptId); if (sc) remoteSend('script', { id: sc.id, title: sc.title, text: sc.text, updated: sc.updated || 0 }); } catch (e) {}
+  try { const sc = await dbGet(currentScriptId); if (sc) await remoteSend('script', { id: sc.id, title: sc.title, text: sc.text, updated: sc.updated || 0 }); } catch (e) {}
+  setTimeout(() => remoteSend('pos', { idx: Math.max(0, voiceIdx - 1) }), 150); // phone goes to the same spot
 }
 
 async function openScripts() {
@@ -1827,6 +1898,7 @@ document.getElementById('scrollArea').addEventListener('touchmove', e => {
   if (isPlaying) return;
   scrollY = Math.max(0, touchStartScrollY + (touchStartY - e.touches[0].clientY));
   applyTransform();
+  manualMoved();
 }, { passive: true });
 
 // Double-tap play/pause
@@ -1991,6 +2063,7 @@ function manualScroll(dy) {
   if (typeof voiceTarget !== 'undefined') voiceTarget = scrollY;
   applyTransform();
   if (voiceOn) { clearTimeout(voiceResyncTimer); voiceResyncTimer = setTimeout(voiceResyncFromGuide, 250); }
+  manualMoved();
 }
 function voiceResyncFromGuide() {
   if (!scriptWords.length) return;
@@ -2165,13 +2238,16 @@ async function remoteHandle(m) {
     }
     else if (m.type === 'stop' && isRecording) { stopRecording(); if (voiceOn) stopVoiceFollow(); }
     else if (m.type === 'voice') { toggleVoiceFollow(); }
+    else if (m.type === 'seek' && m.data) { jumpToWord(m.data.idx | 0); if (voiceOn && voicePaused) toggleVoicePause(); }
     if (['start', 'stop', 'hello', 'ping', 'voice'].includes(m.type)) remoteSend('status', remoteMacStatus());
     if (m.type === 'voice' && voiceOn) remoteSendPos();
     if (m.type === 'hello') remoteSendScript();
   } else if (remote.role === 'phone') {
     if (m.type === 'status') {
       const d = m.data || {};
+      if (remote.macRec && !d.rec) bmSave(posIdx);
       remote.macRec = !!d.rec; remote.macVoice = !!d.voice;
+      document.getElementById('playBtn').textContent = remote.macVoice ? '⏸' : '▶';
       document.getElementById('voiceBtn').classList.toggle('active', remote.macVoice);
       remote.macStart = d.rec ? Date.now() - Math.max(0, (d.now || 0) - (d.start || 0)) : 0;
       remotePhoneRecUI();

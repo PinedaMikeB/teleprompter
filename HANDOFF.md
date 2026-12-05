@@ -184,3 +184,9 @@ iPhone Safari's speech recognition does not support Filipino (fil-PH), so voice 
 ## 2026-12-06 — Screen never sleeps + phone reconnects by itself
 - Settings → "Keep screen on (no sleep)" (default ON, `tp_awake`). Uses Screen Wake Lock; if the phone refuses it (older iOS / in-app browsers) it plays a tiny invisible looping video (NoSleep trick). Taken again when the app comes back to the front and on any tap/key. `releaseWakeLock()` no longer lets the screen sleep after a recording while this is on.
 - Bug fix: `remoteUI(); remoteResume();` had landed inside `testCloud()` instead of `init()`, so the phone did not reconnect to the Mac by itself after reopening. Moved into `init()`. SW cache v30.
+
+## 2026-12-06 — Retakes + 🔖 bookmarks
+- **Going back no longer breaks voice follow.** Any hand move (⏪/⏩, swipe, drag, wheel, ⏮, 🔖) re-aims voice follow at the word on the blue line (`manualMoved()`); on the phone remote it also sends `seek {idx}` so the Mac listens from there (Mac → `jumpToWord`).
+- **Retake by voice:** `locateSpoken` now looks up to ~400 words back, but only jumps back when ~5 words in a row match (so common words don't pull it back by mistake).
+- **🔖 Bookmark** (per script, `tp_bm_<scriptId>`): saved when you stop recording, pause/stop voice follow, close/reload the app, press ⏮, or go back more than a few words. Opening the script continues at the bookmark. 🔖 button (bottom bar) jumps back to it; if none yet, it sets one where you are.
+- Phone remote: ▶/⏸ on the phone = Mac listening on/off. SW cache v31.
