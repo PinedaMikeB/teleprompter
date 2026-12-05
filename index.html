@@ -33,6 +33,18 @@ body.light{--bg:#f0f0f0;--text:#111;--panel:rgba(255,255,255,.9);--border:rgba(0
   position:absolute;inset:0;background:rgba(0,0,0,0.5);
   pointer-events:none;z-index:1;
 }
+/* 🎯 framing check: script hidden, camera bright, center lines */
+#frameGuide{position:absolute;inset:0;display:none;pointer-events:none}
+#frameGuide i{position:absolute;background:rgba(255,255,255,.35)}
+#frameGuide .v{top:0;bottom:0;width:1px}#frameGuide .h{left:0;right:0;height:1px}
+#frameGuide .c{background:#ffd400;opacity:.95}#frameGuide .c.v{left:50%;width:2px}#frameGuide .c.h{top:50%;height:2px}
+#frameGuide .t1{left:33.33%}#frameGuide .t2{left:66.66%}#frameGuide .t3{top:33.33%}#frameGuide .t4{top:66.66%}
+#frameGuide b{position:absolute;left:50%;top:70px;white-space:nowrap;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;font:600 14px system-ui;padding:6px 12px;border-radius:12px}
+body.framing #frameGuide{display:block}
+body.framing #cameraDim{opacity:0 !important}
+body.framing #stage{visibility:hidden}
+body.framing #cameraLayer video{object-fit:contain} /* show the WHOLE picture that gets recorded */
+#frameBtn{display:none}body.camera-on #frameBtn{display:inline-flex}
 body.camera-on #cameraLayer{display:block}
 body.camera-on{--bg:transparent}
 body.camera-on .scroll-content{
@@ -249,6 +261,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 <div id="cameraLayer">
   <video id="cameraVideo" autoplay playsinline muted></video>
   <div id="cameraDim"></div>
+  <div id="frameGuide"><i class="v t1"></i><i class="v t2"></i><i class="h t3"></i><i class="h t4"></i><i class="c v"></i><i class="c h"></i><b>🎯 Framing check — line up your face with the yellow lines · tap 🎯 to go back</b></div>
 </div>
 
 <!-- RECORDING INDICATOR -->
@@ -287,6 +300,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
     <button onclick="changeSpeed(0.5)">+</button>
   </div>
   <button onclick="toggleCamera()" id="cameraBtn" title="Camera">📷</button>
+  <button onclick="toggleFraming()" id="frameBtn" title="Framing check: see yourself with center lines">🎯</button>
   <button onclick="toggleMirror()" id="mirrorBtn" title="Mirror: tap to change (left-right, upside-down, both, off)">🪞</button>
   <button onclick="toggleTheme()" id="themeBtn" title="Theme">🌙</button>
   <button onclick="toggleVoiceFollow()" id="voiceBtn" title="Voice follow: scrolls as you read (V)">🎤</button>
@@ -1022,7 +1036,24 @@ async function startCamera(facingMode) {
   }
 }
 
+function toggleFraming(force) {
+  const on = typeof force === 'boolean' ? force : !document.body.classList.contains('framing');
+  if (on && !cameraOn) return;
+  document.body.classList.toggle('framing', on);
+  document.getElementById('frameBtn').classList.toggle('active', on);
+  if (on && isPlaying) togglePlay();
+  if (on) fitFrameGuide();
+}
+// Put the lines exactly over the picture (the window and the camera may have different shapes)
+function fitFrameGuide() {
+  const v = document.getElementById('cameraVideo'), g = document.getElementById('frameGuide');
+  const W = innerWidth, H = innerHeight, vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+  const k = Math.min(W / vw, H / vh), w = vw * k, h = vh * k;
+  Object.assign(g.style, { left: (W - w) / 2 + 'px', top: (H - h) / 2 + 'px', width: w + 'px', height: h + 'px', right: 'auto', bottom: 'auto' });
+}
+addEventListener('resize', () => { if (document.body.classList.contains('framing')) fitFrameGuide(); });
 function stopCamera() {
+  toggleFraming(false);
   if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
   document.body.classList.remove('camera-on');
   document.getElementById('cameraBtn').classList.remove('active');

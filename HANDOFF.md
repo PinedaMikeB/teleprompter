@@ -171,3 +171,6 @@ When the Mac taps "🖥️ Make this Mac the recorder", the server returns a 6-d
 
 ## 2026-12-06 — Camera button on the phone remote
 In phone-remote mode the 📷 button no longer asks for the phone camera (the Mac records); it shows a note instead. Outside remote mode, after "Don't Allow" the app shows a note (no pop-up alert) and asks "Ask again?" before requesting the camera again. SW cache v27.
+
+## 2026-12-06 — 🎯 Framing check
+When the camera is on, a 🎯 button appears next to 📷. It hides the script, shows the WHOLE camera picture (object-fit contain, the full recorded frame) at full brightness, with yellow center lines and faint rule-of-thirds lines placed exactly over the picture (`fitFrameGuide`). Tap 🎯 again to go back. SW cache v28.
