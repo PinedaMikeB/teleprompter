@@ -401,6 +401,12 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
       <span class="val" id="cameraDimVal">50%</span>
     </div>
     <div class="setting-row">
+      <label>Camera</label>
+      <select id="camSelect" onfocus="loadMics()" onchange="localStorage.setItem('tp_cam', this.value); if (cameraOn) startCamera();">
+        <option value="">Default camera</option>
+      </select>
+    </div>
+    <div class="setting-row">
       <label>Microphone</label>
       <select id="micSelect" onfocus="loadMics()" onchange="localStorage.setItem('tp_mic', this.value)">
         <option value="">Default mic</option>
@@ -949,10 +955,15 @@ async function startCamera(facingMode) {
   facingMode = facingMode || localStorage.getItem('tp_cam_facing') || 'user';
   try {
     if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); }
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: facingMode, width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:30} },
-      audio: false
-    });
+    // A camera picked in Settings (e.g. the ZV-E10 on the Mac) wins; otherwise front/back camera
+    const camId = localStorage.getItem('tp_cam') || '';
+    const vid = { width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:30} };
+    let stream;
+    if (camId) {
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: Object.assign({ deviceId: { exact: camId } }, vid), audio: false }); }
+      catch (e) { console.warn('Chosen camera not found — using default', e); }
+    }
+    if (!stream) stream = await navigator.mediaDevices.getUserMedia({ video: Object.assign({ facingMode: facingMode }, vid), audio: false });
     cameraStream = stream;
     const video = document.getElementById('cameraVideo');
     video.srcObject = stream;
@@ -961,6 +972,7 @@ async function startCamera(facingMode) {
     document.getElementById('cameraBtn').classList.add('active');
     cameraOn = true;
     localStorage.setItem('tp_cam_facing', facingMode);
+    loadMics();
   } catch (err) {
     alert('Camera access denied. Please allow camera permissions.');
     console.error('Camera error:', err);
@@ -1016,6 +1028,12 @@ async function loadMics() {
       devs.filter(d => d.deviceId && d.deviceId !== 'default')
           .map(d => `<option value="${d.deviceId}">${(d.label || 'Microphone').replace(/</g, '')}</option>`).join('');
     sel.value = devs.some(d => d.deviceId === saved) ? saved : '';
+    // Camera list (e.g. Sony ZV-E10 over USB, Logitech C922)
+    const csel = document.getElementById('camSelect'), csaved = localStorage.getItem('tp_cam') || '';
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId);
+    csel.innerHTML = '<option value="">Default camera</option>' +
+      cams.map(d => `<option value="${d.deviceId}">${(d.label || 'Camera').replace(/</g, '')}</option>`).join('');
+    csel.value = cams.some(d => d.deviceId === csaved) ? csaved : '';
   } catch (e) { console.warn('Mic list failed', e); }
 }
 

@@ -153,3 +153,6 @@ Server (`server/server.js` = `/srv/apps/teleprompter-recorder/server.js`): new r
 - `POST /remote/<room>/send` `{from,type,data}`; `GET /remote/<room>/poll?since=n&for=mac|phone` (long-poll 25 s). Room id is a 28-char random secret, so these two need no token.
 - Messages: phone→mac `start`, `stop`, `hello`, `ping`; mac→phone `status {rec,start,cam,now}` (every 15 s and on every change), `note {text,kind}` (copy of the Mac's status pill).
 Client code: `PHONE AS REMOTE` section in index.html; `var remote` state at the top of the first script. Tested end-to-end in two headless Chrome windows (start, timer, stop, file saved). SW cache v22.
+
+## 2026-12-06 — Camera choice (Sony ZV-E10 over USB)
+Settings → **Camera** lists every camera the browser sees (e.g. "ZV-E10", "C922"). The choice is saved per browser (`tp_cam`) and used by `startCamera()`; if that camera is unplugged it falls back to the default. Picking a new camera while the camera is on switches right away. SW cache v23.
