@@ -41,7 +41,10 @@ body.camera-on .scroll-content{
 }
 
 /* === SCROLL AREA === */
-.scroll-area{position:fixed;inset:0;z-index:5;overflow:hidden}
+.scroll-area{position:fixed;inset:0;z-index:5;overflow:hidden;pointer-events:auto}
+/* stage = the text + blue line; flipped upside-down for teleprompter glass when needed */
+#stage{position:fixed;inset:0;z-index:5;pointer-events:none}
+body.flip-ud #stage{transform:scaleY(-1)}
 .scroll-content{
   padding-top:var(--margin-top);padding-bottom:60vh;
   width:var(--text-width);max-width:100%;margin:0 auto;
@@ -257,6 +260,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 <div class="cloud-pill" id="cloudPill"></div>
 <div class="remote-pill" id="remotePill" onclick="openSettings()"></div>
 
+<div id="stage">
 <!-- GUIDE LINE -->
 <div class="guide-line" id="guideLine"></div>
 
@@ -270,6 +274,8 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
   </div>
 </div>
 
+</div><!-- /stage -->
+
 <!-- TOOLBAR -->
 <div class="toolbar" id="toolbar">
   <button onclick="openScripts()" title="Scripts">📁</button>
@@ -281,7 +287,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
     <button onclick="changeSpeed(0.5)">+</button>
   </div>
   <button onclick="toggleCamera()" id="cameraBtn" title="Camera">📷</button>
-  <button onclick="toggleMirror()" id="mirrorBtn" title="Mirror">🪞</button>
+  <button onclick="toggleMirror()" id="mirrorBtn" title="Mirror: tap to change (left-right, upside-down, both, off)">🪞</button>
   <button onclick="toggleTheme()" id="themeBtn" title="Theme">🌙</button>
   <button onclick="toggleVoiceFollow()" id="voiceBtn" title="Voice follow: scrolls as you read (V)">🎤</button>
   <button onclick="openOwnWindow()" id="windowBtn" title="Open in its own window (no browser tabs)">⛶</button>
@@ -376,6 +382,15 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
       <label>Nudge Step</label>
       <input type="range" min="0.5" max="10" step="0.5" value="1" id="nudgeSizeSlider" oninput="updateSetting('nudgeSize',this.value)">
       <span class="val" id="nudgeSizeVal">1 line</span>
+    </div>
+    <div class="setting-row">
+      <label>Mirror (teleprompter glass)</label>
+      <select id="mirrorSelect" onchange="setMirrorMode(this.value)">
+        <option value="off">Off</option>
+        <option value="lr">↔ Left-right</option>
+        <option value="ud">↕ Upside-down</option>
+        <option value="both">↔↕ Both</option>
+      </select>
     </div>
     <div class="setting-row">
       <label>Font Family</label>
@@ -569,7 +584,14 @@ function dbDelete(id) {
 // =============================================
 let speed = 3, isPlaying = false, scrollY = 0, animFrame = null, lastTime = 0;
 let currentScriptId = null, editingScriptId = null;
-let toolbarVisible = true, isMirror = false, isLight = false;
+let toolbarVisible = true, isMirror = false, isLight = false, isFlipUD = false;
+// Where something is on screen as if the text were NOT flipped upside-down (voice follow math uses this)
+function vRect(el) {
+  const r = el.getBoundingClientRect();
+  if (!isFlipUD) return r;
+  const H = window.innerHeight;
+  return { top: H - r.bottom, bottom: H - r.top, height: r.height, left: r.left, right: r.right, width: r.width };
+}
 let cameraStream = null, cameraOn = false;
 let mediaRecorder = null, isRecording = false;
 let recStartTime = 0, recTimerInterval = null;
@@ -823,13 +845,13 @@ function voiceMoveTo(idx) {
   voiceIdx = idx + 1;
   // Move up only when a line is finished: if the word just read is the last one on its line,
   // bring the NEXT line onto the blue line. Otherwise keep the current line where it is.
-  const top = i => scriptWords[i].el.getBoundingClientRect().top;
+  const top = i => vRect(scriptWords[i].el).top;
   const t = top(idx);
   let anchor = idx;
   if (idx + 1 < scriptWords.length && top(idx + 1) > t + 2) anchor = idx + 1; // line done → next line
   else { while (anchor > 0 && Math.abs(top(anchor - 1) - t) <= 2) anchor--; }  // start of current line
-  const guideY = document.getElementById('guideLine').getBoundingClientRect().top;
-  const r = scriptWords[anchor].el.getBoundingClientRect();
+  const guideY = vRect(document.getElementById('guideLine')).top;
+  const r = vRect(scriptWords[anchor].el);
   const target = Math.max(0, scrollY + (r.top - guideY) - r.height * 0.15);
   if (target > voiceTarget || idx < voiceIdx - 1 || target < voiceTarget - r.height * 2) voiceTarget = target;
   if (!voiceAnim) voiceAnim = requestAnimationFrame(voiceGlide);
@@ -876,7 +898,7 @@ function toggleVoiceFollow() { voiceOn ? stopVoiceFollow() : startVoiceFollow();
 // Clicker up/down while voice follow is on: jump one line and tell voice follow where you are
 function voiceNudge(dir) {
   if (!scriptWords.length) return;
-  const lineTop = i => Math.round(scriptWords[i].el.getBoundingClientRect().top);
+  const lineTop = i => Math.round(vRect(scriptWords[i].el).top);
   let i = Math.min(Math.max(0, voiceIdx), scriptWords.length - 1);
   const cur = lineTop(i);
   if (dir > 0) { while (i < scriptWords.length - 1 && lineTop(i) <= cur) i++; }
@@ -891,8 +913,8 @@ function startVoiceFollow() {
   isPlaying = false; stopScroll(); // auto-scroll off — voice follow takes over
   voiceOn = true; voicePaused = false;
   // continue from whatever is currently on the blue line
-  const guideY = document.getElementById('guideLine').getBoundingClientRect().top;
-  let i = scriptWords.findIndex(w => w.el.getBoundingClientRect().bottom >= guideY);
+  const guideY = vRect(document.getElementById('guideLine')).top;
+  let i = scriptWords.findIndex(w => vRect(w.el).bottom >= guideY);
   voiceIdx = Math.max(0, i);
   scriptWords.forEach((w, k) => w.el.classList.toggle('read', k < voiceIdx));
   document.body.classList.add('voice-on');
@@ -920,11 +942,27 @@ function toggleVoicePause() {
 // =============================================
 // MIRROR & THEME
 // =============================================
-function toggleMirror() {
-  isMirror = !isMirror;
-  document.getElementById('mirrorBtn').classList.toggle('active', isMirror);
+// Mirror for teleprompter glass. Each tap goes to the next: off → ↔ left-right → ↕ upside-down → ↔↕ both → off
+const MIRROR_MODES = ['off', 'lr', 'ud', 'both'];
+const MIRROR_LABEL = { off: '🪞 Mirror off', lr: '↔ Mirror left-right', ud: '↕ Flipped upside-down', both: '↔↕ Mirror + upside-down' };
+function setMirrorMode(mode, quiet) {
+  if (!MIRROR_MODES.includes(mode)) mode = 'off';
+  isMirror = mode === 'lr' || mode === 'both';
+  isFlipUD = mode === 'ud' || mode === 'both';
+  document.body.classList.toggle('flip-ud', isFlipUD);
+  const btn = document.getElementById('mirrorBtn');
+  btn.classList.toggle('active', mode !== 'off');
+  btn.textContent = { off: '🪞', lr: '↔', ud: '↕', both: '⤧' }[mode];
+  const sel = document.getElementById('mirrorSelect'); if (sel) sel.value = mode;
   applyTransform();
+  localStorage.setItem('tp_mirror_mode', mode);
   localStorage.setItem('tp_mirror', isMirror);
+  if (!quiet) setCloudStatus(MIRROR_LABEL[mode], '', 2500);
+}
+function mirrorMode() { return isMirror ? (isFlipUD ? 'both' : 'lr') : (isFlipUD ? 'ud' : 'off'); }
+function toggleMirror() {
+  const m = MIRROR_MODES[(MIRROR_MODES.indexOf(mirrorMode()) + 1) % MIRROR_MODES.length];
+  setMirrorMode(m);
 }
 
 function toggleTheme() {
@@ -1871,8 +1909,8 @@ function manualScroll(dy) {
 }
 function voiceResyncFromGuide() {
   if (!scriptWords.length) return;
-  const guideY = document.getElementById('guideLine').getBoundingClientRect().top;
-  const i = Math.max(0, scriptWords.findIndex(w => w.el.getBoundingClientRect().bottom >= guideY));
+  const guideY = vRect(document.getElementById('guideLine')).top;
+  const i = Math.max(0, scriptWords.findIndex(w => vRect(w.el).bottom >= guideY));
   voiceIdx = i;
   scriptWords.forEach((w, k) => w.el.classList.toggle('read', k < i));
 }
@@ -2183,8 +2221,7 @@ async function init() {
   resumeRecordings();
 
   // Restore preferences
-  isMirror = localStorage.getItem('tp_mirror') === 'true';
-  if (isMirror) document.getElementById('mirrorBtn').classList.add('active');
+  setMirrorMode(localStorage.getItem('tp_mirror_mode') || (localStorage.getItem('tp_mirror') === 'true' ? 'lr' : 'off'), true);
 
   isLight = localStorage.getItem('tp_theme') === 'light';
   if (isLight) { document.body.classList.add('light'); document.getElementById('themeBtn').textContent = '☀️'; }

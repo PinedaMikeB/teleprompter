@@ -163,3 +163,8 @@ When the Mac taps "🖥️ Make this Mac the recorder", the server returns a 6-d
 ## 2026-12-06 — Phone shows the Mac's script + voice follow on record
 - When the phone pairs (and whenever the Mac opens/edits a script), the Mac sends the open script (`script {id,title,text,updated}`); the phone saves it in its own list and shows it. Server send limit raised to 2 MB for long scripts.
 - Pressing ⏺ on the phone also turns on 🎤 Voice follow on the phone (its mic only listens for scrolling; the Mac's Yeti records). ⏹ turns voice follow off. SW cache v25.
+
+## 2026-12-06 — Mirror modes + landscape
+- 🪞 button now cycles: off → ↔ left-right → ↕ upside-down → ⤧ both (= turned 180°) → off. Also in Settings → "Mirror (teleprompter glass)". Saved as `tp_mirror_mode`.
+- Upside-down flips `#stage` (new wrapper around the text + blue line). Voice follow reads positions through `vRect()`, which undoes the flip, so following works the same in every mode (tested: same line found in all 4 modes, portrait and landscape).
+- `manifest.json` orientation `portrait-primary` → `any` so the installed app can turn sideways. SW cache v26.
