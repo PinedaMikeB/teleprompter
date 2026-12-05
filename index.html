@@ -460,6 +460,10 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
       </select>
     </div>
     <div class="setting-row">
+      <label>Keep screen on (no sleep)</label>
+      <input type="checkbox" id="awakeToggle" onchange="localStorage.setItem('tp_awake', this.checked ? 'on' : 'off'); this.checked ? keepScreenOn() : releaseWakeLock(true)" style="width:22px;height:22px;accent-color:var(--accent)">
+    </div>
+    <div class="setting-row">
       <label>Noise Removal</label>
       <select id="noiseSelect" onchange="localStorage.setItem('tp_noise', this.value)">
         <option value="on">On (like OBS)</option>
@@ -1439,11 +1443,42 @@ async function clearAllPieces() {
   setCloudStatus('🧹 Cleared — storage freed', 'ok', 4000);
 }
 
+// Keep the phone/computer screen from going to sleep while the teleprompter is open.
+// 1) Screen Wake Lock (Chrome, Safari/Chrome on iPhone with iOS 16.4+)
+// 2) Backup for older iPhones: a tiny invisible looping video (the trick NoSleep.js uses)
+const NOSLEEP_MP4 = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAPdbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAwd0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAIAAABAAAAAAJ/bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAUABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAACKm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAepzdGJsAAAAwnN0c2QAAAAAAAAAAQAAALJhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAAOGF2Y0MBZAAK/+EAGmdkAAqscgREJsBEAAADAAQAAAMAUDxIlhGAAQAHaOhDgZSyLP34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAPSAAAD0gAAAAYc3R0cwAAAAAAAAABAAAAFAAABAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAAGBjdHRzAAAAAAAAAAoAAAABAAAIAAAAAAEAACgAAAAAAQAAEAAAAAADAAAAAAAAAAQAAAQAAAAAAQAAKAAAAAABAAAQAAAAAAMAAAAAAAAABAAABAAAAAABAAAIAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAFAAAAAEAAABkc3RzegAAAAAAAAAAAAAAFAAAAtAAAAANAAAADAAAAA0AAAANAAAADQAAAA0AAAANAAAADQAAAA0AAAASAAAADQAAAA0AAAANAAAADQAAAA0AAAANAAAADQAAAA0AAAAUAAAAFHN0Y28AAAAAAAAAAQAABA0AAABidWR0YQAAAFptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAC1pbHN0AAAAJal0b28AAAAdZGF0YQAAAAEAAAAATGF2ZjYwLjE2LjEwMAAAAAhmcmVlAAAD2m1kYXQAAAKwBgX//6zcRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY0IHIzMTA4IDMxZTE5ZjkgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDIzIC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MSByZWY9MTYgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDEzMyBtZT11bWggc3VibWU9MTAgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MSBtZV9yYW5nZT0yNCBjaHJvbWFfbWU9MSB0cmVsbGlzPTIgOHg4ZGN0PTEgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9LTIgdGhyZWFkcz0yIGxvb2thaGVhZF90aHJlYWRzPTEgc2xpY2VkX3RocmVhZHM9MCBucj0wIGRlY2ltYXRlPTEgaW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9OCBiX3B5cmFtaWQ9MiBiX2FkYXB0PTIgYl9iaWFzPTAgZGlyZWN0PTMgd2VpZ2h0Yj0xIG9wZW5fZ29wPTAgd2VpZ2h0cD0yIGtleWludD0yNTAga2V5aW50X21pbj0xMCBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTYwIHJjPWNyZiBtYnRyZWU9MSBjcmY9NTEuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAABhliIEAAh/7zHwKIugBkkXUPq9MmcbZqIEAAAAJQZoJLYh//x1QAAAACEGeEIcQ73dBAAAACQGeGCaIX/+HgAAAAAkBnhhGiF//h4EAAAAJAZ4YZohf/4eBAAAACQGeGK1IX/+HgQAAAAkBnhjNSF//h4EAAAAJAZ4Y7Uhf/4eAAAAACQGeGQ1IX/+HgAAAAA5BmhpJNQIC0TKYEM8t4QAAAAlBniGlxDv/d0AAAAAJAZ4pRaIX/4eAAAAACQGeKWWiF/+HgQAAAAkBnimFohf/h4EAAAAJAZ4pzJIX/4eBAAAACQGeKeySF/+HgAAAAAkBnioMkhf/h4AAAAAJAZ4qLJIX/4eBAAAAEEGaKmm1AgLa0TKYAQv/NCA=';
+let noSleepVideo = null;
+function stayAwakeOn() { return localStorage.getItem('tp_awake') !== 'off'; }
 async function keepScreenOn() {
-  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch (e) { wakeLock = null; }
+  if (!wakeLock) {
+    try {
+      if (!noSleepVideo) {
+        noSleepVideo = document.createElement('video');
+        noSleepVideo.setAttribute('playsinline', ''); noSleepVideo.setAttribute('muted', ''); noSleepVideo.muted = true; noSleepVideo.loop = true;
+        noSleepVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.01;left:0;bottom:0;pointer-events:none;z-index:-1';
+        noSleepVideo.src = NOSLEEP_MP4; document.body.appendChild(noSleepVideo);
+      }
+      if (noSleepVideo.paused) await noSleepVideo.play();
+    } catch (e) {}
+  }
 }
-function releaseWakeLock() { try { wakeLock && wakeLock.release(); } catch (e) {} wakeLock = null; }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && isRecording) keepScreenOn(); });
+function releaseWakeLock(force) {
+  if (!force && stayAwakeOn()) return; // "Keep screen on" is on: stay awake while the app is open
+  try { wakeLock && wakeLock.release(); } catch (e) {} wakeLock = null;
+  try { noSleepVideo && noSleepVideo.pause(); } catch (e) {}
+}
+// The screen lock is dropped by the phone whenever the app goes to the background — take it again when back,
+// and on any tap/key (phones only allow it after you touch the screen)
+['pointerdown', 'touchend', 'keydown'].forEach(ev => document.addEventListener(ev, () => {
+  if ((stayAwakeOn() || isRecording) && (!wakeLock && (!noSleepVideo || noSleepVideo.paused))) keepScreenOn();
+}, { passive: true }));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (isRecording || stayAwakeOn())) keepScreenOn(); });
 // Warn before closing/reloading the app in the middle of a recording
 window.addEventListener('beforeunload', e => { if (isRecording) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -1637,7 +1672,6 @@ async function testCloud() {
     const j = await r.json();
     out.textContent = `✅ Connected — ${j.recordings.length} recordings on the server`;
     resumeRecordings();
-  remoteUI(); remoteResume();
   } catch (e) { out.textContent = '❌ Cannot reach the server'; }
 }
 function openRecordingsList() {
@@ -2278,6 +2312,9 @@ async function init() {
   loadMics();
   showSaveFolder();
   resumeRecordings();
+  remoteUI(); remoteResume();
+  document.getElementById('awakeToggle').checked = stayAwakeOn();
+  if (stayAwakeOn()) keepScreenOn();
 
   // Restore preferences
   setMirrorMode(localStorage.getItem('tp_mirror_mode') || (localStorage.getItem('tp_mirror') === 'true' ? 'lr' : 'off'), true);

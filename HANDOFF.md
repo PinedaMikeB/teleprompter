@@ -180,3 +180,7 @@ iPhone Safari's speech recognition does not support Filipino (fil-PH), so voice 
 - Now in phone-remote mode the **Mac** listens (Chrome supports Filipino) and sends `pos {idx}` (word index, max ~6/s) to the phone; the phone calls `voiceMoveTo(idx)` so its text moves the same way.
 - ⏺ from the phone: Mac starts recording AND voice follow; ⏹ stops both. The phone's 🎤 button sends `voice` → toggles voice follow on the Mac; the Mac's `status` now has `voice`, which lights the phone's 🎤.
 - New message when a device can't listen in the script language (`language-not-supported`). SW cache v29.
+
+## 2026-12-06 — Screen never sleeps + phone reconnects by itself
+- Settings → "Keep screen on (no sleep)" (default ON, `tp_awake`). Uses Screen Wake Lock; if the phone refuses it (older iOS / in-app browsers) it plays a tiny invisible looping video (NoSleep trick). Taken again when the app comes back to the front and on any tap/key. `releaseWakeLock()` no longer lets the screen sleep after a recording while this is on.
+- Bug fix: `remoteUI(); remoteResume();` had landed inside `testCloud()` instead of `init()`, so the phone did not reconnect to the Mac by itself after reopening. Moved into `init()`. SW cache v30.
