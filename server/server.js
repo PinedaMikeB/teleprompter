@@ -48,10 +48,10 @@ async function handleRemote(req, res, url) {
   const r = roomGet(m[1]);
   if (!r) return json(res, 404, { error: 'room closed — open Recorder mode on the Mac again' });
   if (m[2] === 'send' && req.method === 'POST') {
-    let b; try { b = JSON.parse(await readBody(req, 64 * 1024)); } catch (e) { return json(res, 400, { error: 'bad body' }); }
+    let b; try { b = JSON.parse(await readBody(req, 2 * 1024 * 1024)); } catch (e) { return json(res, 400, { error: 'bad body' }); }
     const from = b.from === 'mac' ? 'mac' : 'phone';
     const msg = { n: ++r.n, from, type: String(b.type || '').slice(0, 40), data: b.data ?? null, t: Date.now() };
-    r.msgs.push(msg); if (r.msgs.length > 200) r.msgs.splice(0, r.msgs.length - 200);
+    r.msgs.push(msg); if (r.msgs.length > 100) r.msgs.splice(0, r.msgs.length - 100);
     r[from + 'Seen'] = Date.now();
     wakeRoom(r);
     return json(res, 200, { n: msg.n });

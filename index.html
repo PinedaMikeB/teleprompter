@@ -1599,6 +1599,12 @@ function loadScriptToPrompter(script) {
   renderScriptWords(el, script.text);
   resetScroll();
   document.title = script.title + ' — WOTG Teleprompter';
+  if (remote.role === 'mac') setTimeout(remoteSendScript, 0);
+}
+// Mac recorder: send the script that is open to the phone so the phone shows the same text
+async function remoteSendScript() {
+  if (remote.role !== 'mac' || !currentScriptId) return;
+  try { const sc = await dbGet(currentScriptId); if (sc) remoteSend('script', { id: sc.id, title: sc.title, text: sc.text, updated: sc.updated || 0 }); } catch (e) {}
 }
 
 async function openScripts() {
@@ -2033,12 +2039,24 @@ async function remoteHandle(m) {
     if (m.type === 'start' && !isRecording) { await startRecording(); }
     else if (m.type === 'stop' && isRecording) { stopRecording(); }
     if (['start', 'stop', 'hello', 'ping'].includes(m.type)) remoteSend('status', remoteMacStatus());
+    if (m.type === 'hello') remoteSendScript();
   } else if (remote.role === 'phone') {
     if (m.type === 'status') {
       const d = m.data || {};
       remote.macRec = !!d.rec;
       remote.macStart = d.rec ? Date.now() - Math.max(0, (d.now || 0) - (d.start || 0)) : 0;
       remotePhoneRecUI();
+    } else if (m.type === 'script' && m.data && m.data.text) {
+      // Show the same script the Mac has open (saved on the phone too, so it stays after a reload)
+      const d = m.data, sc = { id: d.id || ('mac-' + Date.now()), title: d.title || 'Script', text: d.text, updated: d.updated || Date.now() };
+      let same = false;
+      try { const cur = currentScriptId === sc.id ? await dbGet(sc.id) : null; same = !!(cur && cur.text === sc.text && scriptWords.length); } catch (e) {}
+      if (!same) {
+        try { await dbPut(sc); } catch (e) {}
+        if (voiceOn) stopVoiceFollow();
+        currentScriptId = sc.id; loadScriptToPrompter(sc);
+        setCloudStatus('📜 Script from the Mac: ' + sc.title, 'ok', 4000);
+      }
     } else if (m.type === 'note' && m.data && m.data.text) {
       setCloudStatus('🖥️ ' + m.data.text, m.data.kind, 6000);
     }
@@ -2104,7 +2122,11 @@ async function remotePhoneToggle() {
   const want = remote.macRec ? 'stop' : 'start';
   setCloudStatus(want === 'start' ? '🖥️ Asking the Mac to start…' : '🖥️ Asking the Mac to stop…', '', 4000);
   if (!(await remoteSend(want))) setCloudStatus('⚠️ Could not reach the Mac — check internet', 'warn', 6000);
-  if (want === 'start') keepScreenOn(); else releaseWakeLock();
+  if (want === 'start') {
+    keepScreenOn();
+    // The text follows your voice while the Mac records (the phone's mic only listens, it does not record)
+    if (!voiceOn && scriptWords.length) startVoiceFollow();
+  } else { releaseWakeLock(); if (voiceOn) stopVoiceFollow(); }
 }
 let remoteRecTimer = null;
 function remotePhoneRecUI() {
