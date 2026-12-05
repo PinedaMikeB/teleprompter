@@ -168,3 +168,6 @@ When the Mac taps "🖥️ Make this Mac the recorder", the server returns a 6-d
 - 🪞 button now cycles: off → ↔ left-right → ↕ upside-down → ⤧ both (= turned 180°) → off. Also in Settings → "Mirror (teleprompter glass)". Saved as `tp_mirror_mode`.
 - Upside-down flips `#stage` (new wrapper around the text + blue line). Voice follow reads positions through `vRect()`, which undoes the flip, so following works the same in every mode (tested: same line found in all 4 modes, portrait and landscape).
 - `manifest.json` orientation `portrait-primary` → `any` so the installed app can turn sideways. SW cache v26.
+
+## 2026-12-06 — Camera button on the phone remote
+In phone-remote mode the 📷 button no longer asks for the phone camera (the Mac records); it shows a note instead. Outside remote mode, after "Don't Allow" the app shows a note (no pop-up alert) and asks "Ask again?" before requesting the camera again. SW cache v27.

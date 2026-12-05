@@ -981,12 +981,16 @@ function toggleToolbar() {
 // =============================================
 // CAMERA
 // =============================================
+let cameraDenied = false; // you said "Don't Allow" — don't keep asking every tap
 async function toggleCamera() {
-  if (cameraOn) {
-    stopCamera();
-  } else {
-    await startCamera();
+  if (cameraOn) { stopCamera(); return; }
+  // Phone is the remote: the Mac's camera records, so the phone camera isn't needed
+  if (remote.role === 'phone') {
+    setCloudStatus('📷 Not needed — the Mac camera is recording. The phone only shows the script.', '', 5000);
+    return;
   }
+  if (cameraDenied && !confirm('The camera was not allowed. Ask for the camera again?')) return;
+  await startCamera();
 }
 
 async function startCamera(facingMode) {
@@ -1012,7 +1016,8 @@ async function startCamera(facingMode) {
     localStorage.setItem('tp_cam_facing', facingMode);
     loadMics();
   } catch (err) {
-    alert('Camera access denied. Please allow camera permissions.');
+    cameraDenied = true;
+    setCloudStatus('📷 Camera not allowed — tap 📷 again if you want to allow it', 'warn', 6000);
     console.error('Camera error:', err);
   }
 }
