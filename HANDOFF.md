@@ -195,3 +195,9 @@ iPhone Safari's speech recognition does not support Filipino (fil-PH), so voice 
 Problem: after swiping forward on the phone, the text got pulled back — the Mac's speech listener still held the words said before the move (and kept sending the old spot), and the glide animation fought the finger.
 - Touch cancels any glide; phone ignores the Mac's `pos` for 1.5 s after any hand move (`lastManualAt`).
 - After a hand move/seek, the listening device restarts speech recognition fresh (`voiceFreshStart()`: abort → auto-restart, results ignored for 0.5 s) so old words can't pull it back. SW cache v32.
+
+## 2026-12-06 — Fix: text jumped ~4,000 words ahead mid-recording (phone remote)
+Seen in "Trust God's Word" clip 4 (03:10): mid-sentence the text jumped from Point 1 to late Point 3; Mike read on, so the middle was never recorded. Cause: the Mac listened from its own (old/bookmarked) spot instead of where the phone was, and the phone followed the Mac's far jump.
+- The PHONE is now the master of the position: it sends `seek` (word on its blue line) before ⏺ start, before turning the Mac's listening on, and after (re)connecting / receiving the script. The Mac no longer pushes its own spot after sending the script.
+- The phone ignores any `pos` more than 150 words ahead or 450 words back of where it is (normal reading never does that) and re-sends its own spot to the Mac.
+- After receiving a new script the phone resumes ITS bookmark for that script. Tested: Mac stale at word 1400, phone at 200 → both at 200 after pairing; a fake far jump to 1300 is ignored and the Mac is pulled back. SW cache v33.

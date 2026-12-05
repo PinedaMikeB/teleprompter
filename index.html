@@ -996,7 +996,7 @@ function voiceStartListening() {
 
 function toggleVoiceFollow() {
   // Phone remote: the Mac listens (its Chrome understands Filipino/Taglish; iPhone Safari does not) and the phone follows it
-  if (remote.role === 'phone') { remoteSend('voice'); setCloudStatus('🎤 Asking the Mac to turn voice follow ' + (remote.macVoice ? 'off' : 'on') + '…', '', 3000); return; }
+  if (remote.role === 'phone') { if (!remote.macVoice && scriptWords.length) remoteSend('seek', { idx: guideWordIdx() }); remoteSend('voice'); setCloudStatus('🎤 Asking the Mac to turn voice follow ' + (remote.macVoice ? 'off' : 'on') + '…', '', 3000); return; }
   voiceOn ? stopVoiceFollow() : startVoiceFollow();
 }
 
@@ -1809,7 +1809,7 @@ function loadScriptToPrompter(script) {
 async function remoteSendScript() {
   if (remote.role !== 'mac' || !currentScriptId) return;
   try { const sc = await dbGet(currentScriptId); if (sc) await remoteSend('script', { id: sc.id, title: sc.title, text: sc.text, updated: sc.updated || 0 }); } catch (e) {}
-  setTimeout(() => remoteSend('pos', { idx: Math.max(0, voiceIdx - 1) }), 150); // phone goes to the same spot
+
 }
 
 async function openScripts() {
@@ -2268,6 +2268,11 @@ async function remoteHandle(m) {
       remotePhoneRecUI();
     } else if (m.type === 'pos' && m.data && scriptWords.length) {
       if (Date.now() - lastManualAt < 1500) return; // you're moving the text by hand — that wins
+      const want = m.data.idx | 0, here = Math.max(posIdx, 0);
+      if (want > here + 150 || want < here - 450) {   // a big jump is never normal reading — don't follow it
+        remoteSend('seek', { idx: guideWordIdx() });   // tell the Mac where you really are
+        return;
+      }
       if (isPlaying) togglePlay();
       voiceMoveTo(m.data.idx | 0);
     } else if (m.type === 'script' && m.data && m.data.text) {
@@ -2279,8 +2284,10 @@ async function remoteHandle(m) {
         try { await dbPut(sc); } catch (e) {}
         if (voiceOn) stopVoiceFollow();
         currentScriptId = sc.id; loadScriptToPrompter(sc);
+        const b = bmGet(); if (b > 0) setTimeout(() => jumpToWord(b), 80); // your own bookmark for this script
         setCloudStatus('📜 Script from the Mac: ' + sc.title, 'ok', 4000);
       }
+      setTimeout(() => remoteSend('seek', { idx: guideWordIdx() }), 400); // the Mac listens from where YOU are
     } else if (m.type === 'note' && m.data && m.data.text) {
       setCloudStatus('🖥️ ' + m.data.text, m.data.kind, 6000);
     }
@@ -2344,6 +2351,7 @@ async function remoteStartPhone(room) {
 }
 async function remotePhoneToggle() {
   const want = remote.macRec ? 'stop' : 'start';
+  if (want === 'start' && scriptWords.length) await remoteSend('seek', { idx: guideWordIdx() }); // Mac listens from what you see
   setCloudStatus(want === 'start' ? '🖥️ Asking the Mac to start…' : '🖥️ Asking the Mac to stop…', '', 4000);
   if (!(await remoteSend(want))) setCloudStatus('⚠️ Could not reach the Mac — check internet', 'warn', 6000);
   if (want === 'start') {
