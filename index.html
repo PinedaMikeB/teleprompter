@@ -511,7 +511,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 
 <script>
 // Phone-as-remote state (declared first: used by recording code in later scripts)
-var remote = { role: null, room: null, since: 0, macRec: false, macStart: 0, lastSeen: 0, timer: null, quiet: false };
+var remote = { role: null, room: null, code: '', since: 0, macRec: false, macStart: 0, lastSeen: 0, timer: null, quiet: false };
 // =============================================
 // DATABASE (IndexedDB)
 // =============================================
@@ -1996,7 +1996,7 @@ function remoteUI() {
   document.getElementById('remoteMacBtn').style.display = on ? 'none' : '';
   document.getElementById('remotePhoneBtn').style.display = on ? 'none' : '';
   const info = document.getElementById('remoteInfo');
-  if (remote.role === 'mac') info.textContent = '🖥️ This Mac is the recorder. On the phone open Settings → 📱 Control the Mac.';
+  if (remote.role === 'mac') info.innerHTML = '🖥️ This Mac is the recorder. On the phone: Settings → 📱 Control the Mac, then type this code:' + (remote.code ? `<div style="font-size:34px;font-weight:700;letter-spacing:6px;padding:6px 0;opacity:1">${remote.code}</div>` : '');
   else if (remote.role === 'phone') info.textContent = '📱 This phone controls the Mac. ⏺ starts/stops the Mac recording.';
   else info.textContent = '';
 }
@@ -2046,7 +2046,7 @@ async function remoteHandle(m) {
 }
 function remoteRefresh() {
   const ok = remote.lastSeen && Date.now() - remote.lastSeen < 40000;
-  if (remote.role === 'mac') remotePill(ok ? '📡 Phone connected' : '📡 Recorder — waiting for phone', ok ? 'ok' : '');
+  if (remote.role === 'mac') remotePill(ok ? '📡 Phone connected' : '📡 Recorder — waiting for phone' + (remote.code ? ' · code ' + remote.code : ''), ok ? 'ok' : '');
   if (remote.role === 'phone') remotePill(ok ? (remote.macRec ? '🖥️ Mac recording' : '🖥️ Mac ready') : '🖥️ Mac not answering', ok ? 'ok' : 'warn');
 }
 // ---- Mac side ----
@@ -2061,7 +2061,7 @@ async function remoteStartMac() {
   try {
     const r = await fetch(`${c.url}/remote/open`, { method: 'POST', headers: { 'X-TP-Token': c.token } });
     if (!r.ok) throw new Error('server said ' + r.status);
-    remote.room = (await r.json()).room;
+    const oj = await r.json(); remote.room = oj.room; remote.code = oj.code || '';
   } catch (e) { alert('Could not reach the server: ' + e.message); return; }
   remote.role = 'mac'; remote.since = 0;
   localStorage.setItem('tp_remote', JSON.stringify({ role: 'mac', room: remote.room }));
@@ -2074,14 +2074,22 @@ async function remoteStartMac() {
 // ---- Phone side ----
 async function remoteStartPhone(room) {
   const c = cloudCfg();
-  if (!room) {
-    if (!c.token) { alert('Put the access code in Settings → Server connection first.'); return; }
+  if (!room && c.token) {
     try {
       const r = await fetch(`${c.url}/remote/latest`, { headers: { 'X-TP-Token': c.token } });
+      if (r.ok) room = (await r.json()).room || null;
+    } catch (e) {}
+  }
+  if (!room) {
+    // No access code on this phone (or it didn't find the Mac): use the 6-digit code shown on the Mac
+    const code = (prompt('Type the 6-digit code shown on the Mac\n(Mac: Settings → 🖥️ Make this Mac the recorder)') || '').replace(/\D/g, '');
+    if (!code) return;
+    try {
+      const r = await fetch(`${c.url}/remote/pair/${code}`);
       const j = await r.json();
-      if (!j.room) { alert('No Mac recorder found. On the Mac open Settings → 🖥️ Make this Mac the recorder, then try again.'); return; }
+      if (!r.ok || !j.room) { alert(j.error === 'wrong code' ? 'That code is not right. Check the code on the Mac and try again.' : (j.error || 'Could not connect.')); return; }
       room = j.room;
-    } catch (e) { alert('Could not reach the server.'); return; }
+    } catch (e) { alert('Could not reach the server. Check the internet.'); return; }
   }
   if (isRecording) stopRecording();
   remote.role = 'phone'; remote.room = room; remote.since = 0;

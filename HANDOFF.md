@@ -156,3 +156,6 @@ Client code: `PHONE AS REMOTE` section in index.html; `var remote` state at the 
 
 ## 2026-12-06 — Camera choice (Sony ZV-E10 over USB)
 Settings → **Camera** lists every camera the browser sees (e.g. "ZV-E10", "C922"). The choice is saved per browser (`tp_cam`) and used by `startCamera()`; if that camera is unplugged it falls back to the default. Picking a new camera while the camera is on switches right away. SW cache v23.
+
+## 2026-12-06 — 6-digit pairing code (phone needs no access code)
+When the Mac taps "🖥️ Make this Mac the recorder", the server returns a 6-digit code (shown big in Settings and in the top-left badge). On the phone, "📱 Control the Mac" first tries the access code (if saved); otherwise it asks for the 6-digit code. Server: `GET /remote/pair/<code>` → `{room}` (no token; 30 wrong tries per minute max; code lives as long as the room). SW cache v24.

@@ -38,8 +38,9 @@ const okScriptId = id => /^[A-Za-z0-9_-]{3,80}$/.test(id || '');
 //   POST /remote/<room>/send  {from,type,data} -> {n}
 //   GET  /remote/<room>/poll?since=<n>&for=mac|phone   (waits up to 25 s)
 const rooms = new Map();
+const pairs = new Map(); let pairTries = []; // 6-digit pairing code shown on the Mac -> room
 function roomGet(id) { const r = rooms.get(id); if (r) r.seen = Date.now(); return r; }
-setInterval(() => { const cut = Date.now() - 12 * 3600e3; for (const [k, r] of rooms) if (r.seen < cut) rooms.delete(k); }, 600e3).unref();
+setInterval(() => { const cut = Date.now() - 12 * 3600e3; for (const [k, r] of rooms) if (r.seen < cut) rooms.delete(k); for (const [c, p] of pairs) if (p.until < Date.now() || !rooms.has(p.room)) pairs.delete(c); }, 600e3).unref();
 function wakeRoom(r) { const w = r.waiters; r.waiters = []; w.forEach(f => f()); }
 async function handleRemote(req, res, url) {
   const m = /^\/remote\/([A-Za-z0-9]{20,40})\/(send|poll)$/.exec(url.pathname);
@@ -216,6 +217,15 @@ http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     if (url.pathname === '/health') return json(res, 200, { ok: true });
+    const pm = /^\/remote\/pair\/(\d{6})$/.exec(url.pathname);
+    if (pm && req.method === 'GET') {
+      const now = Date.now();
+      pairTries = pairTries.filter(t => t > now - 60000);
+      if (pairTries.length >= 30) return json(res, 429, { error: 'too many tries — wait a minute' });
+      const p = pairs.get(pm[1]);
+      if (!p || p.until < now || !rooms.has(p.room)) { pairTries.push(now); return json(res, 404, { error: 'wrong code' }); }
+      return json(res, 200, { room: p.room });
+    }
     if (/^\/remote\/[A-Za-z0-9]{20,40}\//.test(url.pathname)) return handleRemote(req, res, url);
     if (!tokenOk(req, url)) return json(res, 401, { error: 'wrong or missing token' });
     if (url.pathname === '/remote/latest' && req.method === 'GET') {
@@ -225,8 +235,10 @@ http.createServer(async (req, res) => {
     }
     if (url.pathname === '/remote/open' && req.method === 'POST') {
       const room = crypto.randomBytes(18).toString('hex').slice(0, 28);
-      rooms.set(room, { n: 0, msgs: [], waiters: [], seen: Date.now(), macSeen: Date.now() });
-      return json(res, 200, { room });
+      let code; do { code = String(crypto.randomInt(100000, 1000000)); } while (pairs.has(code));
+      rooms.set(room, { n: 0, msgs: [], waiters: [], seen: Date.now(), macSeen: Date.now(), code });
+      pairs.set(code, { room, until: Date.now() + 12 * 3600e3 });
+      return json(res, 200, { room, code });
     }
 
     if (req.method === 'PUT' && url.pathname === '/chunk') {
