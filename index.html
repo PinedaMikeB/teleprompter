@@ -540,7 +540,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 
 <script>
 // Phone-as-remote state (declared first: used by recording code in later scripts)
-var remote = { role: null, room: null, code: '', since: 0, macRec: false, macStart: 0, lastSeen: 0, timer: null, quiet: false };
+var remote = { role: null, room: null, code: '', macVoice: false, since: 0, macRec: false, macStart: 0, lastSeen: 0, timer: null, quiet: false };
 // =============================================
 // DATABASE (IndexedDB)
 // =============================================
@@ -851,8 +851,14 @@ function locateSpoken(spoken) {
   return best;
 }
 
+let remotePosTimer = null;
+function remoteSendPos() { // Mac: tell the phone which word you're on (at most ~6 times a second)
+  if (remote.role !== 'mac' || remotePosTimer) return;
+  remotePosTimer = setTimeout(() => { remotePosTimer = null; remoteSend('pos', { idx: Math.max(0, voiceIdx - 1) }); }, 150);
+}
 function voiceMoveTo(idx) {
   idx = Math.max(0, Math.min(scriptWords.length - 1, idx));
+  if (remote.role === 'mac') setTimeout(remoteSendPos, 0);
   for (let i = Math.min(voiceIdx, idx); i < scriptWords.length && i <= Math.max(voiceIdx, idx); i++) {
     scriptWords[i].el.classList.toggle('read', i <= idx);
   }
@@ -898,6 +904,9 @@ function voiceStartListening() {
     if (at >= 0) voiceMoveTo(at);
   };
   voiceRec.onerror = e => {
+    if (e.error === 'language-not-supported') {
+      setCloudStatus('🎤 This device can\'t listen in ' + (voiceRec && voiceRec.lang === 'fil-PH' ? 'Filipino' : 'this language') + ' — use the Mac (Settings → Phone as Remote) or set Voice follow language to English', 'warn', 9000); stopVoiceFollow(); return;
+    }
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
       setCloudStatus('Allow the microphone for voice follow', 'warn', 6000); stopVoiceFollow();
     }
@@ -907,7 +916,11 @@ function voiceStartListening() {
   return true;
 }
 
-function toggleVoiceFollow() { voiceOn ? stopVoiceFollow() : startVoiceFollow(); }
+function toggleVoiceFollow() {
+  // Phone remote: the Mac listens (its Chrome understands Filipino/Taglish; iPhone Safari does not) and the phone follows it
+  if (remote.role === 'phone') { remoteSend('voice'); setCloudStatus('🎤 Asking the Mac to turn voice follow ' + (remote.macVoice ? 'off' : 'on') + '…', '', 3000); return; }
+  voiceOn ? stopVoiceFollow() : startVoiceFollow();
+}
 
 // Clicker up/down while voice follow is on: jump one line and tell voice follow where you are
 function voiceNudge(dir) {
@@ -934,6 +947,7 @@ function startVoiceFollow() {
   document.body.classList.add('voice-on');
   document.getElementById('voiceBtn').classList.add('active');
   document.getElementById('playBtn').textContent = '⏸';
+  if (remote.role === 'mac') { remoteSendPos(); remoteSend('status', remoteMacStatus()); }
   if (voiceStartListening()) setCloudStatus(`🎤 Voice follow on (${voiceRec.lang === 'fil-PH' ? 'Filipino' : 'English'}) — just start reading`, 'ok', 5000);
 }
 
@@ -943,6 +957,7 @@ function stopVoiceFollow() {
   document.body.classList.remove('voice-on');
   document.getElementById('voiceBtn').classList.remove('active');
   document.getElementById('playBtn').textContent = '▶';
+  if (remote.role === 'mac') remoteSend('status', remoteMacStatus());
 }
 
 // Play/pause (mouse tap, Space, clicker) while voice follow is on = stop/resume listening
@@ -2106,20 +2121,29 @@ async function remoteLoop(role, room) {
   }
 }
 function remoteMacStatus() {
-  return { rec: !!isRecording, start: isRecording ? recStartTime : 0, cam: !!cameraOn, now: Date.now() };
+  return { rec: !!isRecording, start: isRecording ? recStartTime : 0, cam: !!cameraOn, voice: !!voiceOn, now: Date.now() };
 }
 async function remoteHandle(m) {
   if (remote.role === 'mac') {
-    if (m.type === 'start' && !isRecording) { await startRecording(); }
-    else if (m.type === 'stop' && isRecording) { stopRecording(); }
-    if (['start', 'stop', 'hello', 'ping'].includes(m.type)) remoteSend('status', remoteMacStatus());
+    if (m.type === 'start' && !isRecording) {
+      await startRecording();
+      if (isRecording && !voiceOn && scriptWords.length) startVoiceFollow(); // text follows your voice while recording
+    }
+    else if (m.type === 'stop' && isRecording) { stopRecording(); if (voiceOn) stopVoiceFollow(); }
+    else if (m.type === 'voice') { toggleVoiceFollow(); }
+    if (['start', 'stop', 'hello', 'ping', 'voice'].includes(m.type)) remoteSend('status', remoteMacStatus());
+    if (m.type === 'voice' && voiceOn) remoteSendPos();
     if (m.type === 'hello') remoteSendScript();
   } else if (remote.role === 'phone') {
     if (m.type === 'status') {
       const d = m.data || {};
-      remote.macRec = !!d.rec;
+      remote.macRec = !!d.rec; remote.macVoice = !!d.voice;
+      document.getElementById('voiceBtn').classList.toggle('active', remote.macVoice);
       remote.macStart = d.rec ? Date.now() - Math.max(0, (d.now || 0) - (d.start || 0)) : 0;
       remotePhoneRecUI();
+    } else if (m.type === 'pos' && m.data && scriptWords.length) {
+      if (isPlaying) togglePlay();
+      voiceMoveTo(m.data.idx | 0);
     } else if (m.type === 'script' && m.data && m.data.text) {
       // Show the same script the Mac has open (saved on the phone too, so it stays after a reload)
       const d = m.data, sc = { id: d.id || ('mac-' + Date.now()), title: d.title || 'Script', text: d.text, updated: d.updated || Date.now() };
@@ -2198,9 +2222,8 @@ async function remotePhoneToggle() {
   if (!(await remoteSend(want))) setCloudStatus('⚠️ Could not reach the Mac — check internet', 'warn', 6000);
   if (want === 'start') {
     keepScreenOn();
-    // The text follows your voice while the Mac records (the phone's mic only listens, it does not record)
-    if (!voiceOn && scriptWords.length) startVoiceFollow();
-  } else { releaseWakeLock(); if (voiceOn) stopVoiceFollow(); }
+    if (voiceOn) stopVoiceFollow(); // the Mac listens and moves the phone's text
+  } else { releaseWakeLock(); }
 }
 let remoteRecTimer = null;
 function remotePhoneRecUI() {

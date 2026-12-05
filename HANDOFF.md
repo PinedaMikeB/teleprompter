@@ -174,3 +174,9 @@ In phone-remote mode the 📷 button no longer asks for the phone camera (the Ma
 
 ## 2026-12-06 — 🎯 Framing check
 When the camera is on, a 🎯 button appears next to 📷. It hides the script, shows the WHOLE camera picture (object-fit contain, the full recorded frame) at full brightness, with yellow center lines and faint rule-of-thirds lines placed exactly over the picture (`fitFrameGuide`). Tap 🎯 again to go back. SW cache v28.
+
+## 2026-12-06 — Voice follow runs on the Mac and drives the phone
+iPhone Safari's speech recognition does not support Filipino (fil-PH), so voice follow on the phone did nothing for Taglish scripts.
+- Now in phone-remote mode the **Mac** listens (Chrome supports Filipino) and sends `pos {idx}` (word index, max ~6/s) to the phone; the phone calls `voiceMoveTo(idx)` so its text moves the same way.
+- ⏺ from the phone: Mac starts recording AND voice follow; ⏹ stops both. The phone's 🎤 button sends `voice` → toggles voice follow on the Mac; the Mac's `status` now has `voice`, which lights the phone's 🎤.
+- New message when a device can't listen in the script language (`language-not-supported`). SW cache v29.
