@@ -752,7 +752,14 @@ function togglePlay() {
 // ---- Bookmarks + "where am I" -------------------------------------------------
 // posIdx = the word you're on. A bookmark (per script) is saved when you stop recording, pause
 // voice follow, close the app, or go BACK (rewind/scroll up/⏮) — so 🔖 brings you back there.
-let posIdx = 0, manualTimer = null;
+let posIdx = 0, manualTimer = null, lastManualAt = 0, voiceIgnoreUntil = 0;
+// After you move the text by hand, the speech listener still remembers the words you said BEFORE the move,
+// which would pull the text back. Start the listener fresh so it only hears what you say next.
+function voiceFreshStart() {
+  if (!voiceOn || voicePaused || !voiceRec) return;
+  voiceIgnoreUntil = Date.now() + 500;
+  try { voiceRec.abort(); } catch (e) {} // onend starts it again
+}
 function bmKey() { return currentScriptId ? 'tp_bm_' + currentScriptId : null; }
 function bmGet() { const k = bmKey(); return k ? (parseInt(localStorage.getItem(k) || '0', 10) || 0) : 0; }
 function bmSave(i, announce) {
@@ -773,9 +780,11 @@ function jumpToWord(i) {
   voiceTarget = scrollY;
   voiceMoveTo(Math.max(0, i - 1)); voiceIdx = i; posIdx = i;
   scriptWords.forEach((w, k) => w.el.classList.toggle('read', k < i));
+  voiceFreshStart();
 }
 // After you move the text by hand: remember the spot you left (if you went back) and re-aim voice follow
 function manualMoved() {
+  lastManualAt = Date.now();
   clearTimeout(manualTimer);
   manualTimer = setTimeout(() => {
     if (!scriptWords.length) return;
@@ -783,6 +792,7 @@ function manualMoved() {
     if (i < posIdx - 3) bmSave(posIdx, true);
     voiceIdx = i; posIdx = i; voiceTarget = scrollY;
     scriptWords.forEach((w, k) => w.el.classList.toggle('read', k < i));
+    voiceFreshStart();
     if (remote.role === 'phone') remoteSend('seek', { idx: i }); // the Mac listens from here now
     if (remote.role === 'mac') remoteSendPos();
   }, 350);
@@ -963,6 +973,7 @@ function voiceStartListening() {
   voiceRec.interimResults = true;
   voiceRec.maxAlternatives = 1;
   voiceRec.onresult = e => {
+    if (Date.now() < voiceIgnoreUntil) return;
     // use the newest ~8 words heard (final + in-progress)
     let txt = '';
     for (let i = Math.max(0, e.results.length - 2); i < e.results.length; i++) txt += ' ' + e.results[i][0].transcript;
@@ -1889,6 +1900,8 @@ function esc(s) { const d = document.createElement('div'); d.textContent = s; re
 let touchStartY = 0, touchStartScrollY = 0;
 
 document.getElementById('scrollArea').addEventListener('touchstart', e => {
+  lastManualAt = Date.now();
+  if (voiceAnim) { cancelAnimationFrame(voiceAnim); voiceAnim = null; } // your finger wins over the glide
   if (isPlaying) return;
   touchStartY = e.touches[0].clientY;
   touchStartScrollY = scrollY;
@@ -1896,7 +1909,9 @@ document.getElementById('scrollArea').addEventListener('touchstart', e => {
 
 document.getElementById('scrollArea').addEventListener('touchmove', e => {
   if (isPlaying) return;
+  if (voiceAnim) { cancelAnimationFrame(voiceAnim); voiceAnim = null; }
   scrollY = Math.max(0, touchStartScrollY + (touchStartY - e.touches[0].clientY));
+  voiceTarget = scrollY;
   applyTransform();
   manualMoved();
 }, { passive: true });
@@ -2252,6 +2267,7 @@ async function remoteHandle(m) {
       remote.macStart = d.rec ? Date.now() - Math.max(0, (d.now || 0) - (d.start || 0)) : 0;
       remotePhoneRecUI();
     } else if (m.type === 'pos' && m.data && scriptWords.length) {
+      if (Date.now() - lastManualAt < 1500) return; // you're moving the text by hand — that wins
       if (isPlaying) togglePlay();
       voiceMoveTo(m.data.idx | 0);
     } else if (m.type === 'script' && m.data && m.data.text) {

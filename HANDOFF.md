@@ -190,3 +190,8 @@ iPhone Safari's speech recognition does not support Filipino (fil-PH), so voice 
 - **Retake by voice:** `locateSpoken` now looks up to ~400 words back, but only jumps back when ~5 words in a row match (so common words don't pull it back by mistake).
 - **🔖 Bookmark** (per script, `tp_bm_<scriptId>`): saved when you stop recording, pause/stop voice follow, close/reload the app, press ⏮, or go back more than a few words. Opening the script continues at the bookmark. 🔖 button (bottom bar) jumps back to it; if none yet, it sets one where you are.
 - Phone remote: ▶/⏸ on the phone = Mac listening on/off. SW cache v31.
+
+## 2026-12-06 — Swipe forward/back always wins
+Problem: after swiping forward on the phone, the text got pulled back — the Mac's speech listener still held the words said before the move (and kept sending the old spot), and the glide animation fought the finger.
+- Touch cancels any glide; phone ignores the Mac's `pos` for 1.5 s after any hand move (`lastManualAt`).
+- After a hand move/seek, the listening device restarts speech recognition fresh (`voiceFreshStart()`: abort → auto-restart, results ignored for 0.5 s) so old words can't pull it back. SW cache v32.
