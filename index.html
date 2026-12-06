@@ -102,6 +102,11 @@ body.voice-on .scroll-content .w.read{opacity:.4;transition:opacity .3s}
 }
 .cloud-pill.show{display:block}
 .cloud-pill.warn{background:rgba(180,110,0,.92)}
+#recBanner{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:70;display:none;padding:8px 16px;border-radius:22px;
+  font:800 15px system-ui;color:#fff;background:rgba(200,30,30,.92);box-shadow:0 4px 18px rgba(0,0,0,.4);white-space:nowrap;pointer-events:none}
+#recBanner.show{display:block}#recBanner.ok{background:rgba(20,120,50,.92)}
+#recBanner.bad{background:#d40000;animation:recBlink 1s steps(2) infinite}
+@keyframes recBlink{50%{opacity:.35}}
 .remote-pill{position:fixed;top:12px;left:12px;z-index:60;display:none;padding:5px 10px;border-radius:14px;font-size:12px;background:rgba(40,40,40,.85);color:#fff;cursor:pointer}
 .remote-pill.show{display:block}.remote-pill.ok{background:rgba(30,130,60,.9)}.remote-pill.warn{background:rgba(180,110,0,.92)}
 .cloud-pill.ok{background:rgba(30,130,60,.92)}
@@ -272,6 +277,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 </div>
 <div class="cloud-pill" id="cloudPill"></div>
 <div class="remote-pill" id="remotePill" onclick="openSettings()"></div>
+<div id="recBanner"></div>
 
 <div id="stage">
 <!-- GUIDE LINE -->
@@ -545,7 +551,8 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 
 <script>
 // Phone-as-remote state (declared first: used by recording code in later scripts)
-var remote = { role: null, room: null, code: '', macVoice: false, since: 0, macRec: false, macStart: 0, lastSeen: 0, timer: null, quiet: false };
+var recBytes = 0, recLastChunk = 0; // how much the recording has saved so far (shown on the phone)
+var remote = { lost: false, wantRec: 0, lastStatus: 0, lastBytes: -1, bytesSame: 0, role: null, room: null, code: '', macVoice: false, since: 0, macRec: false, macStart: 0, lastSeen: 0, timer: null, quiet: false };
 // =============================================
 // DATABASE (IndexedDB)
 // =============================================
@@ -1167,6 +1174,7 @@ function switchCamera(facingMode) {
 // =============================================
 async function toggleRecording() {
   if (remote.role === 'phone') return remotePhoneToggle();
+  if (remote.lost) { recAlarm('NOT connected to the Mac — reconnect first (Settings → 📱 Control the Mac). The phone does not record in remote mode.'); openSettings(); return; }
   if (isRecording) {
     stopRecording();
   } else {
@@ -1579,7 +1587,10 @@ async function startRecording() {
   }
   // Ensure camera is on
   if (!cameraOn) await startCamera();
-  if (!cameraStream) return;
+  if (!cameraStream) {
+    recAlarm('NOT RECORDING — the camera is not available. Allow the camera (or pick it in Settings → Camera) and press ⏺ again.');
+    return;
+  }
   try {
     const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
     const dir = FS_SUPPORTED ? await fsGetDir() : null;
@@ -1623,6 +1634,7 @@ async function startRecording() {
 
     mediaRecorder.ondataavailable = e => {
       if (!e.data || !e.data.size) return;
+      recBytes += e.data.size; recLastChunk = Date.now();
       const id = recId, seq = recSeq++, blob = e.data;
       recSaveChain = recSaveChain.then(async () => {
         let liveSaved = false, dbSaved = false;
@@ -1644,6 +1656,7 @@ async function startRecording() {
       });
     };
 
+    mediaRecorder.onerror = ev => recAlarm('The recording hit an error and may have stopped — check it now. (' + ((ev && ev.error && ev.error.name) || 'error') + ')');
     mediaRecorder.onstop = async () => {
       closeRecordingAudio();
       releaseWakeLock();
@@ -1673,6 +1686,9 @@ async function startRecording() {
       }
     }));
 
+    recBytes = 0; recLastChunk = Date.now();
+    try { [...cameraStream.getTracks(), ...(recAudioStream ? recAudioStream.getTracks() : [])].forEach(t => t.addEventListener('ended', () => {
+      if (isRecording) recAlarm(`The ${t.kind === 'audio' ? 'microphone' : 'camera'} disconnected during the recording — check it now.`); })); } catch (e) {}
     mediaRecorder.start(REC_SLICE_MS);
     isRecording = true;
     recStartTime = Date.now();
@@ -2208,7 +2224,7 @@ function remotePill(text, kind) {
   el.textContent = text; el.className = 'remote-pill show ' + (kind || '');
 }
 function remoteUI() {
-  const on = !!remote.role;
+  const on = !!remote.role || remote.lost;
   document.getElementById('remoteOffBtn').style.display = on ? '' : 'none';
   document.getElementById('remoteMacBtn').style.display = on ? 'none' : '';
   document.getElementById('remotePhoneBtn').style.display = on ? 'none' : '';
@@ -2230,7 +2246,14 @@ async function remoteLoop(role, room) {
   while (remote.role === role && remote.room === room) {
     try {
       const r = await fetch(`${remoteBase()}/remote/${room}/poll?since=${remote.since}&for=${role}`, { cache: 'no-store' });
-      if (r.status === 404) { setCloudStatus('📡 Remote link closed — set it up again in Settings', 'warn', 8000); remoteStop(true); return; }
+      if (r.status === 404) {
+        const wasPhone = remote.role === 'phone', wasRec = remote.macRec;
+        remoteStop(true);
+        if (wasPhone) { remote.lost = true; localStorage.setItem('tp_remote_lost', '1'); remoteUI();
+          recAlarm(wasRec ? 'Lost the link to the Mac while recording — check the Mac.' : 'Not connected to the Mac any more — on the Mac tap 🖥️ Make this Mac the recorder, then enter the code here.'); }
+        else setCloudStatus('📡 Remote link closed — set it up again in Settings', 'warn', 8000);
+        return;
+      }
       const j = await r.json();
       fails = 0;
       remote.lastSeen = j.otherSeen ? Date.now() - (j.now - j.otherSeen) : 0;
@@ -2243,7 +2266,8 @@ async function remoteLoop(role, room) {
   }
 }
 function remoteMacStatus() {
-  return { rec: !!isRecording, start: isRecording ? recStartTime : 0, cam: !!cameraOn, voice: !!voiceOn, now: Date.now() };
+  return { rec: !!isRecording, start: isRecording ? recStartTime : 0, cam: !!cameraOn, voice: !!voiceOn, bytes: recBytes,
+           chunkAgo: recLastChunk ? Date.now() - recLastChunk : -1, now: Date.now() };
 }
 async function remoteHandle(m) {
   if (remote.role === 'mac') {
@@ -2261,6 +2285,9 @@ async function remoteHandle(m) {
     if (m.type === 'status') {
       const d = m.data || {};
       if (remote.macRec && !d.rec) bmSave(posIdx);
+      remote.lastStatus = Date.now();
+      if (d.rec) { remote.wantRec = 0; remote.bytesSame = (d.bytes === remote.lastBytes && d.bytes >= 0) ? remote.bytesSame + 1 : 0; remote.lastBytes = d.bytes || 0; }
+      else { remote.bytesSame = 0; remote.lastBytes = -1; }
       remote.macRec = !!d.rec; remote.macVoice = !!d.voice;
       document.getElementById('playBtn').textContent = remote.macVoice ? '⏸' : '▶';
       document.getElementById('voiceBtn').classList.toggle('active', remote.macVoice);
@@ -2308,15 +2335,17 @@ async function remoteStartMac() {
   try { const a = await openRecordingAudio(); a.getTracks().forEach(t => t.stop()); } catch (e) {}
   try { closeRecordingAudio(); } catch (e) {}
   try {
-    const r = await fetch(`${c.url}/remote/open`, { method: 'POST', headers: { 'X-TP-Token': c.token } });
+    const keep = localStorage.getItem('tp_mac_room') || '';
+    const r = await fetch(`${c.url}/remote/open`, { method: 'POST', headers: { 'X-TP-Token': c.token, 'Content-Type': 'text/plain' }, body: JSON.stringify({ room: keep }) });
     if (!r.ok) throw new Error('server said ' + r.status);
     const oj = await r.json(); remote.room = oj.room; remote.code = oj.code || '';
+    localStorage.setItem('tp_mac_room', oj.room);
   } catch (e) { alert('Could not reach the server: ' + e.message); return; }
   remote.role = 'mac'; remote.since = 0;
   localStorage.setItem('tp_remote', JSON.stringify({ role: 'mac', room: remote.room }));
   keepScreenOn();
   remoteUI(); remoteRefresh();
-  clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('status', remoteMacStatus()); remoteRefresh(); }, 15000);
+  clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('status', remoteMacStatus()); remoteRefresh(); }, 10000);
   remoteSend('status', remoteMacStatus());
   remoteLoop('mac', remote.room);
 }
@@ -2341,7 +2370,7 @@ async function remoteStartPhone(room) {
     } catch (e) { alert('Could not reach the server. Check the internet.'); return; }
   }
   if (isRecording) stopRecording();
-  remote.role = 'phone'; remote.room = room; remote.since = 0;
+  remote.role = 'phone'; remote.room = room; remote.since = 0; remote.lost = false; localStorage.removeItem('tp_remote_lost');
   localStorage.setItem('tp_remote', JSON.stringify({ role: 'phone', room }));
   remoteUI(); remotePill('🖥️ Connecting to Mac…');
   clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('ping'); remoteRefresh(); }, 15000);
@@ -2351,6 +2380,7 @@ async function remoteStartPhone(room) {
 }
 async function remotePhoneToggle() {
   const want = remote.macRec ? 'stop' : 'start';
+  remote.wantRec = want === 'start' ? Date.now() : 0;
   if (want === 'start' && scriptWords.length) await remoteSend('seek', { idx: guideWordIdx() }); // Mac listens from what you see
   setCloudStatus(want === 'start' ? '🖥️ Asking the Mac to start…' : '🖥️ Asking the Mac to stop…', '', 4000);
   if (!(await remoteSend(want))) setCloudStatus('⚠️ Could not reach the Mac — check internet', 'warn', 6000);
@@ -2374,6 +2404,7 @@ function remotePhoneRecUI() {
 }
 function remoteStop(silent) {
   const was = remote.role;
+  if (!silent) { remote.lost = false; localStorage.removeItem('tp_remote_lost'); }
   remote.role = null; remote.room = null; remote.macRec = false;
   clearInterval(remote.timer); clearInterval(remoteRecTimer);
   localStorage.removeItem('tp_remote');
@@ -2383,6 +2414,7 @@ function remoteStop(silent) {
 }
 function remoteResume() {
   try {
+    if (localStorage.getItem('tp_remote_lost') === '1' && !/[#&]remote=/.test(location.hash || '')) remote.lost = true;
     const hm = /[#&]remote=([A-Za-z0-9]{20,40})/.exec(location.hash || '');
     if (hm) { history.replaceState(null, '', location.pathname + location.search); return remoteStartPhone(hm[1]); }
     const saved = JSON.parse(localStorage.getItem('tp_remote') || 'null');
@@ -2391,6 +2423,39 @@ function remoteResume() {
     if (saved && saved.role === 'mac') { localStorage.removeItem('tp_remote'); setCloudStatus('📡 Recorder mode was on — open Settings and tap 🖥️ Make this Mac the recorder again', 'warn', 10000); }
   } catch (e) {}
 }
+
+// ---- Recording watchdog: it must be impossible to read a whole section and not have it recorded ----
+function recBannerSet(text, kind) {
+  const el = document.getElementById('recBanner');
+  if (!text) { el.className = ''; return; }
+  el.textContent = text; el.className = 'show ' + (kind || '');
+}
+let recAlarmAt = 0;
+function recAlarm(msg) {
+  recBannerSet('⚠️ ' + msg.split(' — ')[0], 'bad');
+  try { navigator.vibrate && navigator.vibrate([400, 200, 400]); } catch (e) {}
+  if (Date.now() - recAlarmAt > 15000) { recAlarmAt = Date.now(); setTimeout(() => alert('⚠️ ' + msg), 10); }
+}
+function mb(n) { return n > 0 ? (n / 1048576).toFixed(0) + ' MB' : '0 MB'; }
+function fmtT(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+setInterval(() => {
+  const now = Date.now();
+  if (remote.role === 'phone') {
+    if (remote.wantRec && !remote.macRec && now - remote.wantRec > 8000) {
+      remote.wantRec = 0; recAlarm('The Mac did NOT start recording — check the Mac (camera, save folder) and press ⏺ again.');
+    } else if (remote.macRec) {
+      const stale = now - remote.lastStatus;
+      if (stale > 40000) recAlarm('Lost contact with the Mac — check that it is still recording before you continue.');
+      else if (remote.bytesSame >= 2) recAlarm('The Mac recording is STUCK (no video saved for 30 s) — stop and press ⏺ again.');
+      else recBannerSet('● REC on Mac  ' + fmtT(now - remote.macStart) + '  ·  ' + mb(remote.lastBytes), '');
+    } else if (!remote.wantRec) recBannerSet('');
+  } else if (remote.lost) {
+    recBannerSet('⚠️ NOT connected to the Mac — NOT recording', 'bad');
+  } else if (isRecording) {
+    if (recLastChunk && now - recLastChunk > 20000) recAlarm('Recording is STUCK (no video saved for 20 s) — stop and press ⏺ again.');
+    else recBannerSet('● REC  ' + fmtT(now - recStartTime) + '  ·  ' + mb(recBytes), '');
+  } else recBannerSet('');
+}, 1000);
 
 // =============================================
 // INIT

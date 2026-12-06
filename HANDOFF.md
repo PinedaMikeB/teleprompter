@@ -201,3 +201,11 @@ Seen in "Trust God's Word" clip 4 (03:10): mid-sentence the text jumped from Poi
 - The PHONE is now the master of the position: it sends `seek` (word on its blue line) before ⏺ start, before turning the Mac's listening on, and after (re)connecting / receiving the script. The Mac no longer pushes its own spot after sending the script.
 - The phone ignores any `pos` more than 150 words ahead or 450 words back of where it is (normal reading never does that) and re-sends its own spot to the Mac.
 - After receiving a new script the phone resumes ITS bookmark for that script. Tested: Mac stale at word 1400, phone at 200 → both at 200 after pairing; a fake far jump to 1300 is ignored and the Mac is pulled back. SW cache v33.
+
+## 2026-12-06 — Recording can no longer fail silently
+Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file was ever written — the phone looked fine while the Mac was not recording.
+- **Big REC banner** (top centre, `#recBanner`): phone remote shows "● REC on Mac 12:34 · 245 MB" from the Mac's status (now every 10 s, with `bytes` saved and `chunkAgo`); local mode shows its own time + MB.
+- **Alarms** (red blinking banner + vibration + one alert per 15 s, `recAlarm()`): Mac did not confirm recording within 8 s of ⏺; no Mac status for 40 s while recording; Mac's saved size not growing for 2 statuses; local recording with no new video piece for 20 s; camera/mic track ended during recording; MediaRecorder error; local ⏺ with no camera.
+- **Lost link blocks ⏺**: if the phone's room disappears it does NOT fall back to recording nothing — it shows "NOT connected to the Mac — NOT recording" and ⏺ opens Settings (state `tp_remote_lost`; cleared by reconnecting or "Turn off remote").
+- **Server**: rooms saved to `rooms.json` (survive restarts; message numbers jump +100000 after a restart so no message is missed) and the Mac gets its SAME room + code back after a reload (`POST /remote/open {room}`, Mac keeps `tp_mac_room`). Every start/stop/status/note is logged to `remote-log.jsonl` next to server.js (for checking what happened).
+- Tested headless: normal REC banner; stop after a server restart; Mac that can't start → alarm in 8 s; Mac reload keeps room+code; room gone → lost banner and ⏺ blocked. SW cache v34.

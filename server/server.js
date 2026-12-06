@@ -38,6 +38,28 @@ const okScriptId = id => /^[A-Za-z0-9_-]{3,80}$/.test(id || '');
 //   POST /remote/<room>/send  {from,type,data} -> {n}
 //   GET  /remote/<room>/poll?since=<n>&for=mac|phone   (waits up to 25 s)
 const rooms = new Map();
+// Rooms survive a server restart (saved to rooms.json); every start/stop/status is logged to remote-log.jsonl
+const ROOMS_FILE = path.join(__dirname, 'rooms.json'), RLOG = path.join(__dirname, 'remote-log.jsonl');
+let saveT = null;
+function saveRooms() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    const o = {};
+    for (const [k, r] of rooms) o[k] = { n: r.n, seen: r.seen, macSeen: r.macSeen || 0, code: r.code || '' };
+    fs.writeFile(ROOMS_FILE, JSON.stringify(o), () => {});
+  }, 1500);
+}
+try {
+  const o = JSON.parse(fs.readFileSync(ROOMS_FILE, 'utf8'));
+  setTimeout(() => { for (const [k, r] of rooms) if (r.code) pairs.set(r.code, { room: k, until: Date.now() + 12 * 3600e3 }); }, 0);
+  // n jumps ahead so the phone and Mac (which remember the last number they saw) never miss a new message
+  for (const k of Object.keys(o)) rooms.set(k, { ...o[k], n: (o[k].n || 0) + 100000, msgs: [], waiters: [] });
+} catch (e) {}
+function rlog(room, msg) {
+  if (msg.type === 'pos' || msg.type === 'ping' || msg.type === 'script') return;
+  const d = msg.type === 'status' && msg.data ? { rec: msg.data.rec, bytes: msg.data.bytes, chunkAgo: msg.data.chunkAgo } : msg.data;
+  fs.appendFile(RLOG, JSON.stringify({ t: new Date().toISOString(), room: room.slice(0, 6), from: msg.from, type: msg.type, d }) + '\n', () => {});
+}
 const pairs = new Map(); let pairTries = []; // 6-digit pairing code shown on the Mac -> room
 function roomGet(id) { const r = rooms.get(id); if (r) r.seen = Date.now(); return r; }
 setInterval(() => { const cut = Date.now() - 12 * 3600e3; for (const [k, r] of rooms) if (r.seen < cut) rooms.delete(k); for (const [c, p] of pairs) if (p.until < Date.now() || !rooms.has(p.room)) pairs.delete(c); }, 600e3).unref();
@@ -53,7 +75,7 @@ async function handleRemote(req, res, url) {
     const msg = { n: ++r.n, from, type: String(b.type || '').slice(0, 40), data: b.data ?? null, t: Date.now() };
     r.msgs.push(msg); if (r.msgs.length > 100) r.msgs.splice(0, r.msgs.length - 100);
     r[from + 'Seen'] = Date.now();
-    wakeRoom(r);
+    wakeRoom(r); rlog(m[1], msg); saveRooms();
     return json(res, 200, { n: msg.n });
   }
   if (m[2] === 'poll' && req.method === 'GET') {
@@ -234,10 +256,22 @@ http.createServer(async (req, res) => {
       return json(res, 200, { room: best ? best.room : null });
     }
     if (url.pathname === '/remote/open' && req.method === 'POST') {
+      let want = '';
+      try { want = String(JSON.parse(await readBody(req, 4096) || '{}').room || ''); } catch (e) {}
+      // the Mac asks for its old room back (after a reload or a server restart) so the phone keeps working
+      if (/^[a-f0-9]{20,40}$/.test(want)) {
+        let r = rooms.get(want);
+        if (!r) { r = { n: 0, msgs: [], waiters: [], seen: Date.now(), code: '' }; rooms.set(want, r); }
+        if (!r.code || !pairs.has(r.code)) { let code; do { code = String(crypto.randomInt(100000, 1000000)); } while (pairs.has(code)); r.code = code; }
+        pairs.set(r.code, { room: want, until: Date.now() + 12 * 3600e3 });
+        r.seen = r.macSeen = Date.now(); saveRooms();
+        return json(res, 200, { room: want, code: r.code });
+      }
       const room = crypto.randomBytes(18).toString('hex').slice(0, 28);
       let code; do { code = String(crypto.randomInt(100000, 1000000)); } while (pairs.has(code));
       rooms.set(room, { n: 0, msgs: [], waiters: [], seen: Date.now(), macSeen: Date.now(), code });
       pairs.set(code, { room, until: Date.now() + 12 * 3600e3 });
+      saveRooms();
       return json(res, 200, { room, code });
     }
 
