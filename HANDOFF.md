@@ -209,3 +209,18 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
 - **Lost link blocks ⏺**: if the phone's room disappears it does NOT fall back to recording nothing — it shows "NOT connected to the Mac — NOT recording" and ⏺ opens Settings (state `tp_remote_lost`; cleared by reconnecting or "Turn off remote").
 - **Server**: rooms saved to `rooms.json` (survive restarts; message numbers jump +100000 after a restart so no message is missed) and the Mac gets its SAME room + code back after a reload (`POST /remote/open {room}`, Mac keeps `tp_mac_room`). Every start/stop/status/note is logged to `remote-log.jsonl` next to server.js (for checking what happened).
 - Tested headless: normal REC banner; stop after a server restart; Mac that can't start → alarm in 8 s; Mac reload keeps room+code; room gone → lost banner and ⏺ blocked. SW cache v34.
+
+## v35 — Text stops when nothing is recording (Dec 13, 2026)
+- **Guard:** if the text is moving (▶ scroll, voice follow, or the Mac's voice follow on the phone remote)
+  and the recording is not running/saving for 4 s (9 s while recording is starting), the text is stopped,
+  a red banner shows, the phone beeps 3× and a pop-up explains. Covers: never pressed ⏺, Mac didn't start,
+  Mac stopped by itself, lost contact with the Mac (12 s), no video saved for 15 s (stuck).
+- Every `recAlarm()` now also stops the text (`haltPrompter()`). On the phone remote it sends `halt` to the
+  Mac (Mac turns voice follow off); older Mac pages get the old `voice` toggle as a fallback. While stopped
+  for this reason the phone ignores the Mac's `pos` moves.
+- Mac in recorder mode no longer shows pop-ups (they freeze the page); it sends `alarm` to the phone instead.
+- Faster checks: phone pings every 4 s (Mac replies with status), Mac sends status every 5 s; "stuck" uses the
+  Mac's `chunkAgo` (seconds since the last saved 4-s piece).
+- Settings → "Stop the text if not recording" (on by default, `tp_rec_guard`; turn off only to rehearse).
+- iPhone/iPad: reading line + first line of text sit 7% lower (`IOS_GUIDE_DROP`) so the top edge doesn't crop them.
+- Cache `wotg-tp-v35`.

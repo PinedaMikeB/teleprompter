@@ -471,6 +471,10 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
       <input type="checkbox" id="awakeToggle" onchange="localStorage.setItem('tp_awake', this.checked ? 'on' : 'off'); this.checked ? keepScreenOn() : releaseWakeLock(true)" style="width:22px;height:22px;accent-color:var(--accent)">
     </div>
     <div class="setting-row">
+      <label>Stop the text if not recording<br><small style="opacity:.6;font-weight:400">turn off only to rehearse</small></label>
+      <input type="checkbox" id="guardToggle" onchange="localStorage.setItem('tp_rec_guard', this.checked ? 'on' : 'off')" style="width:22px;height:22px;accent-color:var(--accent)">
+    </div>
+    <div class="setting-row">
       <label>Noise Removal</label>
       <select id="noiseSelect" onchange="localStorage.setItem('tp_noise', this.value)">
         <option value="on">On (like OBS)</option>
@@ -635,8 +639,12 @@ function placeGuide(s) {
   s = s || JSON.parse(localStorage.getItem('tp_settings')||'null') || defaults;
   const tb = document.getElementById('toolbar');
   const below = (tb && !tb.classList.contains('hidden')) ? tb.offsetHeight + 6 : 6;
-  document.getElementById('guideLine').style.top = `max(${s.guide}%, ${below}px)`;
+  // iPhone/iPad: the top edge gets cropped (rounded corners / rig frame) — keep the line a bit lower
+  const g = IS_IOS ? `calc(${s.guide}% + ${IOS_GUIDE_DROP}vh)` : `${s.guide}%`;
+  document.getElementById('guideLine').style.top = `max(${g}, ${below + (IS_IOS ? 40 : 0)}px)`;
 }
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IOS_GUIDE_DROP = 7; // how much lower (in % of screen height) the reading line sits on iPhone
 window.addEventListener('resize', () => placeGuide());
 
 function loadSettings() {
@@ -655,7 +663,7 @@ function applySettings(s) {
   el.style.fontSize = s.fontSize+'px';
   el.style.lineHeight = s.lineHeight;
   el.style.width = s.textWidth+'%';
-  el.style.paddingTop = s.marginTop+'vh';
+  el.style.paddingTop = (Number(s.marginTop) + (IS_IOS ? IOS_GUIDE_DROP : 0)) + 'vh'; // first line starts on the (lower) iPhone line
   el.style.fontFamily = s.fontFamily;
   el.style.opacity = (s.textOpacity||92)/100;
   document.documentElement.style.setProperty('--text-opacity', (s.textOpacity||92)/100);
@@ -2277,24 +2285,34 @@ async function remoteHandle(m) {
     }
     else if (m.type === 'stop' && isRecording) { stopRecording(); if (voiceOn) stopVoiceFollow(); }
     else if (m.type === 'voice') { toggleVoiceFollow(); }
+    else if (m.type === 'halt') { if (voiceOn) stopVoiceFollow(); } // the phone saw the recording isn't running
     else if (m.type === 'seek' && m.data) { jumpToWord(m.data.idx | 0); if (voiceOn && voicePaused) toggleVoicePause(); }
-    if (['start', 'stop', 'hello', 'ping', 'voice'].includes(m.type)) remoteSend('status', remoteMacStatus());
+    if (['start', 'stop', 'hello', 'ping', 'voice', 'halt'].includes(m.type)) remoteSend('status', remoteMacStatus());
     if (m.type === 'voice' && voiceOn) remoteSendPos();
     if (m.type === 'hello') remoteSendScript();
   } else if (remote.role === 'phone') {
     if (m.type === 'status') {
       const d = m.data || {};
-      if (remote.macRec && !d.rec) bmSave(posIdx);
+      if (remote.macRec && !d.rec) {
+        bmSave(posIdx);
+        // the Mac stopped on its own (you didn't press stop) → stop the text and warn
+        if (!(remote.wantStop && Date.now() - remote.wantStop < 15000)) { remote.macRec = false; recAlarm('The Mac STOPPED recording by itself — the text was stopped. Check the Mac and press ⏺ again.'); }
+        remote.wantStop = 0;
+      }
       remote.lastStatus = Date.now();
+      remote.chunkAgo = typeof d.chunkAgo === 'number' ? d.chunkAgo : -1;
       if (d.rec) { remote.wantRec = 0; remote.bytesSame = (d.bytes === remote.lastBytes && d.bytes >= 0) ? remote.bytesSame + 1 : 0; remote.lastBytes = d.bytes || 0; }
-      else { remote.bytesSame = 0; remote.lastBytes = -1; }
+      else { remote.bytesSame = 0; remote.lastBytes = -1; remote.chunkAgo = -1; }
       remote.macRec = !!d.rec; remote.macVoice = !!d.voice;
       document.getElementById('playBtn').textContent = remote.macVoice ? '⏸' : '▶';
       document.getElementById('voiceBtn').classList.toggle('active', remote.macVoice);
       remote.macStart = d.rec ? Date.now() - Math.max(0, (d.now || 0) - (d.start || 0)) : 0;
       remotePhoneRecUI();
+    } else if (m.type === 'alarm' && m.data && m.data.text) {
+      recAlarmAt = 0; recAlarm(String(m.data.text)); // a problem the Mac noticed itself
     } else if (m.type === 'pos' && m.data && scriptWords.length) {
       if (Date.now() - lastManualAt < 1500) return; // you're moving the text by hand — that wins
+      if (recGuardOn() && remote.halted && recProblem(Date.now())) return; // stopped because nothing is recording — stay still
       const want = m.data.idx | 0, here = Math.max(posIdx, 0);
       if (want > here + 150 || want < here - 450) {   // a big jump is never normal reading — don't follow it
         remoteSend('seek', { idx: guideWordIdx() });   // tell the Mac where you really are
@@ -2345,7 +2363,7 @@ async function remoteStartMac() {
   localStorage.setItem('tp_remote', JSON.stringify({ role: 'mac', room: remote.room }));
   keepScreenOn();
   remoteUI(); remoteRefresh();
-  clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('status', remoteMacStatus()); remoteRefresh(); }, 10000);
+  clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('status', remoteMacStatus()); remoteRefresh(); }, 5000);
   remoteSend('status', remoteMacStatus());
   remoteLoop('mac', remote.room);
 }
@@ -2373,7 +2391,8 @@ async function remoteStartPhone(room) {
   remote.role = 'phone'; remote.room = room; remote.since = 0; remote.lost = false; localStorage.removeItem('tp_remote_lost');
   localStorage.setItem('tp_remote', JSON.stringify({ role: 'phone', room }));
   remoteUI(); remotePill('🖥️ Connecting to Mac…');
-  clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('ping'); remoteRefresh(); }, 15000);
+  // ping every 4 s: the Mac answers each ping with its recording status, so a problem shows within seconds
+  clearInterval(remote.timer); remote.timer = setInterval(() => { remoteSend('ping'); remoteRefresh(); }, 4000);
   remoteSend('hello');
   remoteLoop('phone', room);
   setCloudStatus('📱 Connected — ⏺ now records on the Mac', 'ok', 5000);
@@ -2381,6 +2400,7 @@ async function remoteStartPhone(room) {
 async function remotePhoneToggle() {
   const want = remote.macRec ? 'stop' : 'start';
   remote.wantRec = want === 'start' ? Date.now() : 0;
+  remote.wantStop = want === 'stop' ? Date.now() : 0;
   if (want === 'start' && scriptWords.length) await remoteSend('seek', { idx: guideWordIdx() }); // Mac listens from what you see
   setCloudStatus(want === 'start' ? '🖥️ Asking the Mac to start…' : '🖥️ Asking the Mac to stop…', '', 4000);
   if (!(await remoteSend(want))) setCloudStatus('⚠️ Could not reach the Mac — check internet', 'warn', 6000);
@@ -2431,11 +2451,76 @@ function recBannerSet(text, kind) {
   el.textContent = text; el.className = 'show ' + (kind || '');
 }
 let recAlarmAt = 0;
+function recGuardOn() { return localStorage.getItem('tp_rec_guard') !== 'off'; }
+// Is the text moving (so Mike is reading out loud)?
+function textMoving() {
+  if (remote.role === 'phone') return isPlaying || remote.macVoice;
+  return isPlaying || (voiceOn && !voicePaused);
+}
+// Stop the words so Mike stops talking. On the phone remote, the Mac's voice follow is turned off too.
+function haltPrompter() {
+  if (isPlaying) { isPlaying = false; stopScroll(); document.getElementById('playBtn').textContent = '▶'; }
+  if (voiceOn) stopVoiceFollow();
+  if (remote.role === 'phone') {
+    remote.halted = Date.now();
+    if (remote.macVoice) {
+      remoteSend('halt');
+      // an older Mac page doesn't know 'halt' — then flip its voice follow off the old way
+      setTimeout(() => { if (remote.macVoice && remote.role === 'phone') remoteSend('voice'); }, 2500);
+    }
+  }
+}
+// Short loud beep (Safari on iPhone can't vibrate). The audio is unlocked on the first tap.
+let beepCtx = null;
+addEventListener('pointerdown', () => { try { if (!beepCtx) beepCtx = new (window.AudioContext || window.webkitAudioContext)(); if (beepCtx.state === 'suspended') beepCtx.resume(); } catch (e) {} }, { capture: true });
+function recBeep() {
+  try {
+    if (!beepCtx) return;
+    [0, 0.35, 0.7].forEach(t => {
+      const o = beepCtx.createOscillator(), g = beepCtx.createGain();
+      o.frequency.value = 1000; o.type = 'square'; g.gain.value = 0.25;
+      o.connect(g); g.connect(beepCtx.destination);
+      o.start(beepCtx.currentTime + t); o.stop(beepCtx.currentTime + t + 0.2);
+    });
+  } catch (e) {}
+}
 function recAlarm(msg) {
+  if (recGuardOn()) haltPrompter();
   recBannerSet('⚠️ ' + msg.split(' — ')[0], 'bad');
   try { navigator.vibrate && navigator.vibrate([400, 200, 400]); } catch (e) {}
-  if (Date.now() - recAlarmAt > 15000) { recAlarmAt = Date.now(); setTimeout(() => alert('⚠️ ' + msg), 10); }
+  if (Date.now() - recAlarmAt > 15000) {
+    recAlarmAt = Date.now();
+    // The Mac in recorder mode: no pop-up there (it would freeze the page) — the phone shows it instead
+    if (remote.role === 'mac') { remoteSend('alarm', { text: msg }); return; }
+    if (remote.role !== 'mac') recBeep();
+    setTimeout(() => alert('⚠️ ' + msg), 10);
+  }
 }
+// Is the recording really running and saving video right now?
+function remoteChunkAge(now) { return remote.chunkAgo >= 0 ? remote.chunkAgo + (now - remote.lastStatus) : 0; }
+function recProblem(now) {
+  if (remote.role === 'phone') {
+    if (!remote.macRec) return 'NOT RECORDING — the Mac is not recording. Press ⏺ first, wait for "● REC on Mac", then read.';
+    if (now - remote.lastStatus > 12000) return 'Lost contact with the Mac — the text was stopped. Check that the Mac is still recording.';
+    if (remoteChunkAge(now) > 15000 || remote.bytesSame >= 4) return 'The Mac recording is STUCK (no video saved) — the text was stopped. Stop and press ⏺ again.';
+    return '';
+  }
+  if (remote.lost) return 'NOT connected to the Mac — NOT recording. Reconnect first.';
+  if (!isRecording) return 'NOT RECORDING — press ⏺ first, then read.';
+  if (recLastChunk && now - recLastChunk > 15000) return 'Recording is STUCK (no video saved) — the text was stopped. Stop and press ⏺ again.';
+  return '';
+}
+// The guard: text moving but nothing being recorded for a few seconds → stop the text + alarm
+let recGuardBad = 0;
+setInterval(() => {
+  const now = Date.now();
+  if (!recGuardOn() || !textMoving()) { recGuardBad = 0; return; }
+  const why = recProblem(now);
+  if (!why) { recGuardBad = 0; return; }
+  if (!recGuardBad) { recGuardBad = now; return; }
+  const grace = (remote.wantRec || (isRecording && now - recStartTime < 8000)) ? 9000 : 4000; // recording is still starting
+  if (now - recGuardBad > grace) { recGuardBad = 0; recAlarmAt = 0; recAlarm(why); }
+}, 1000);
 function mb(n) { return n > 0 ? (n / 1048576).toFixed(0) + ' MB' : '0 MB'; }
 function fmtT(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 setInterval(() => {
@@ -2445,14 +2530,14 @@ setInterval(() => {
       remote.wantRec = 0; recAlarm('The Mac did NOT start recording — check the Mac (camera, save folder) and press ⏺ again.');
     } else if (remote.macRec) {
       const stale = now - remote.lastStatus;
-      if (stale > 40000) recAlarm('Lost contact with the Mac — check that it is still recording before you continue.');
-      else if (remote.bytesSame >= 2) recAlarm('The Mac recording is STUCK (no video saved for 30 s) — stop and press ⏺ again.');
+      if (stale > 12000) recAlarm('Lost contact with the Mac — check that it is still recording before you continue.');
+      else if (remoteChunkAge(now) > 15000 || remote.bytesSame >= 4) recAlarm('The Mac recording is STUCK (no video saved for 15 s) — stop and press ⏺ again.');
       else recBannerSet('● REC on Mac  ' + fmtT(now - remote.macStart) + '  ·  ' + mb(remote.lastBytes), '');
     } else if (!remote.wantRec) recBannerSet('');
   } else if (remote.lost) {
     recBannerSet('⚠️ NOT connected to the Mac — NOT recording', 'bad');
   } else if (isRecording) {
-    if (recLastChunk && now - recLastChunk > 20000) recAlarm('Recording is STUCK (no video saved for 20 s) — stop and press ⏺ again.');
+    if (recLastChunk && now - recLastChunk > 15000) recAlarm('Recording is STUCK (no video saved for 15 s) — stop and press ⏺ again.');
     else recBannerSet('● REC  ' + fmtT(now - recStartTime) + '  ·  ' + mb(recBytes), '');
   } else recBannerSet('');
 }, 1000);
@@ -2473,6 +2558,7 @@ async function init() {
   loadCloudSettings();
   document.getElementById('micBoostSelect').value = localStorage.getItem('tp_mic_boost') || '6';
   document.getElementById('noiseSelect').value = localStorage.getItem('tp_noise') === 'off' ? 'off' : 'on';
+  document.getElementById('guardToggle').checked = localStorage.getItem('tp_rec_guard') !== 'off';
   document.getElementById('voiceLangSelect').value = localStorage.getItem('tp_voice_lang') || 'auto';
   loadMics();
   showSaveFolder();
