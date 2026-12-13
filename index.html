@@ -97,11 +97,11 @@ body.voice-on .scroll-content .w.read{opacity:.4;transition:opacity .3s}
 
 /* === RECORDING INDICATOR === */
 .rec-indicator{
-  position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:120;
-  display:none;align-items:center;gap:8px;
-  background:rgba(229,57,53,.9);color:#fff;
-  padding:6px 16px;border-radius:20px;font-size:13px;font-weight:700;
+  position:fixed;top:12px;right:12px;z-index:120;pointer-events:none;
+  display:none;align-items:center;
 }
+.rec-indicator > :not(.rec-dot){display:none} /* only the dot — the timer text took up the view */
+.rec-indicator .rec-dot{width:14px;height:14px;background:#e53935;box-shadow:0 0 6px rgba(229,57,53,.9)}
 .rec-indicator.show{display:flex}
 .rec-dot{
   width:10px;height:10px;border-radius:50%;background:#fff;
@@ -123,8 +123,8 @@ body.voice-on .scroll-content .w.read{opacity:.4;transition:opacity .3s}
 #recBanner.show{display:block}#recBanner.ok{background:rgba(20,120,50,.92)}
 #recBanner.bad{background:#d40000;animation:recBlink 1s steps(2) infinite}
 @keyframes recBlink{50%{opacity:.35}}
-.remote-pill{position:fixed;top:12px;left:12px;z-index:60;display:none;padding:5px 10px;border-radius:14px;font-size:12px;background:rgba(40,40,40,.85);color:#fff;cursor:pointer}
-.remote-pill.show{display:block}.remote-pill.ok{background:rgba(30,130,60,.9)}.remote-pill.warn{background:rgba(180,110,0,.92)}
+.remote-pill{position:fixed;top:8px;right:34px;z-index:101;display:none;padding:3px 9px;border-radius:12px;font-size:11px;background:rgba(40,40,40,.85);color:#fff;cursor:pointer}
+.remote-pill.show{display:block}.remote-pill.rec{animation:blink 1.6s infinite}.remote-pill.ok{background:rgba(30,130,60,.9)}.remote-pill.warn{background:rgba(180,110,0,.92)}
 .cloud-pill.ok{background:rgba(30,130,60,.92)}
 .cloud-input{width:100%;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,.08);color:var(--text);font-size:13px;box-sizing:border-box}
 
@@ -2331,7 +2331,7 @@ function remoteBase() { return cloudCfg().url; }
 function remotePill(text, kind) {
   const el = document.getElementById('remotePill');
   if (!text) { el.className = 'remote-pill'; return; }
-  el.textContent = text; el.className = 'remote-pill show ' + (kind || '');
+  el.textContent = text; el.className = 'remote-pill show ' + (kind || '') + (kind === 'ok' && remote.role === 'phone' && remote.macRec ? ' rec' : '');
 }
 function remoteUI() {
   const on = !!remote.role || remote.lost;
@@ -2634,13 +2634,13 @@ setInterval(() => {
       const stale = now - remote.lastStatus;
       if (stale > 12000) recAlarm('Lost contact with the Mac — check that it is still recording before you continue.');
       else if (remoteChunkAge(now) > 15000 || remote.bytesSame >= 4) recAlarm('The Mac recording is STUCK (no video saved for 15 s) — stop and press ⏺ again.');
-      else recBannerSet('● REC on Mac  ' + fmtT(now - remote.macStart) + '  ·  ' + mb(remote.lastBytes), '');
+      else recBannerSet(''); // all good: only the small dot + "Mac recording" tag show
     } else if (!remote.wantRec) recBannerSet('');
   } else if (remote.lost) {
     recBannerSet('⚠️ NOT connected to the Mac — NOT recording', 'bad');
   } else if (isRecording) {
     if (recLastChunk && now - recLastChunk > 15000) recAlarm('Recording is STUCK (no video saved for 15 s) — stop and press ⏺ again.');
-    else recBannerSet('● REC  ' + fmtT(now - recStartTime) + '  ·  ' + mb(recBytes), '');
+    else recBannerSet(''); // all good: only the small red dot shows
   } else recBannerSet('');
 }, 1000);
 

@@ -245,3 +245,8 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
 - Status bar style `black` (page starts below the status bar in the Home Screen app). Cache `wotg-tp-v37`.
 - Lesson: an apostrophe inside a single-quoted alert string broke the whole page — always run the syntax check
   (`node --check` on the extracted <script> blocks) AFTER the last edit.
+
+## v38 — Small recording signs (Dec 13, 2026)
+- While all is well: only a small blinking red dot (top-right, `#recIndicator`, timer text hidden) and a small
+  "🖥️ Mac recording" tag next to it that blinks green (`.remote-pill.rec`). The big centered "● REC … MB" banner
+  is gone in the OK state — `#recBanner` now shows ONLY for problems (red, blinking). Cache `wotg-tp-v38`.
