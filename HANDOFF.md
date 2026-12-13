@@ -224,3 +224,12 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
 - Settings → "Stop the text if not recording" (on by default, `tp_rec_guard`; turn off only to rehearse).
 - iPhone/iPad: reading line + first line of text sit 7% lower (`IOS_GUIDE_DROP`) so the top edge doesn't crop them.
 - Cache `wotg-tp-v35`.
+
+## v36 — Many bookmarks per script (Dec 13, 2026)
+- 🔖 **press and hold** (550 ms) = save the word on the blue line as a bookmark (`tp_bms_<scriptId>`, up to 40;
+  saving near an existing one replaces it). 🔖 **tap** = list (`#bmPanel`): "＋ Bookmark this spot", your
+  bookmarks in script order (first words + % into the script, ✕ to delete), and "↩ Where you were" (the old
+  automatic bookmark `tp_bm_<id>`, still saved on stop/pause/close/going back). Tap a row to jump; the spot you
+  left becomes "Where you were". On the phone remote the jump is sent to the Mac (`seek`).
+- Bookmarks are word positions: editing the text of a script shifts them.
+- Cache `wotg-tp-v36`.

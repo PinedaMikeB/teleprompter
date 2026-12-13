@@ -73,6 +73,22 @@ body.mirror .scroll-content{transform:scaleX(-1)}
 body.voice-on .scroll-content .w.read{opacity:.4;transition:opacity .3s}
 #voiceBtn.active{background:#e53935 !important}
 
+/* === BOOKMARKS LIST === */
+#bmBtn{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+#bmPanel{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);width:min(440px,94vw);max-height:55vh;overflow-y:auto;
+  z-index:130;display:none;background:rgba(20,20,20,.97);color:#fff;border-radius:16px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.6);font-family:system-ui,sans-serif}
+#bmPanel.show{display:block}
+#bmPanel .bm-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:16px}
+#bmPanel button{font:inherit;color:inherit;border:none;cursor:pointer}
+#bmPanel .bm-head button{background:none;font-size:18px;padding:4px 8px}
+#bmPanel .bm-add{width:100%;background:var(--accent);color:#fff;border-radius:10px;padding:12px;font-weight:700;font-size:15px;margin-bottom:8px}
+#bmPanel .bm-row{display:flex;gap:6px;margin:6px 0}
+#bmPanel .bm-go{flex:1;text-align:left;background:#2a2a2a;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}
+#bmPanel .bm-go b{font-size:12px;opacity:.7;font-weight:600}
+#bmPanel .bm-go span{font-size:15px;line-height:1.3}
+#bmPanel .bm-del{background:#2a2a2a;border-radius:10px;padding:0 14px;opacity:.7}
+#bmPanel .bm-tip{font-size:12px;opacity:.55;margin:8px 2px 2px}
+
 /* === GUIDE LINE === */
 .guide-line{
   position:fixed;left:0;right:0;height:2px;background:var(--accent);
@@ -320,10 +336,13 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
   <button onclick="nudge(-1)" title="Back">⏪</button>
   <button class="play-btn" onclick="togglePlay()" id="playBtn" title="Play/Pause">▶</button>
   <button onclick="nudge(1)" title="Forward">⏩</button>
-  <button onclick="gotoBookmark()" id="bmBtn" title="Bookmark: jump back to where you stopped">🔖</button>
+  <button id="bmBtn" title="Bookmarks: tap = list · press and hold = save this spot">🔖</button>
   <button class="rec-btn" onclick="toggleRecording()" id="recBtn" title="Record">⏺</button>
   <button onclick="toggleToolbar()" title="Toggle UI">👁</button>
 </div>
+
+<!-- BOOKMARKS LIST (tap 🔖) -->
+<div id="bmPanel"></div>
 
 <!-- INSTALL BANNER -->
 <div class="install-banner" id="installBanner">
@@ -821,6 +840,60 @@ function gotoBookmark() {
   setCloudStatus('🔖 Back to your bookmark', 'ok', 2500);
   if (remote.role === 'phone') remoteSend('seek', { idx: b });
 }
+// ---- Your own bookmarks (many per script): press and hold 🔖 = save this spot, tap 🔖 = list to jump back ----
+function bmListKey() { return currentScriptId ? 'tp_bms_' + currentScriptId : null; }
+function bmList() { const k = bmListKey(); try { return k ? JSON.parse(localStorage.getItem(k) || '[]') : []; } catch (e) { return []; } }
+function bmListSave(a) { const k = bmListKey(); if (k) localStorage.setItem(k, JSON.stringify(a.slice(0, 40))); }
+function bmWords(i) { return scriptWords.slice(i, i + 8).map(w => w.el.textContent.trim()).join(' '); }
+function bmEsc(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function bmAdd() {
+  if (!scriptWords.length) { setCloudStatus('Load a script first', 'warn', 3000); return; }
+  const i = guideWordIdx();
+  const a = bmList().filter(b => Math.abs(b.i - i) > 3); // same spot again = just refresh it
+  a.push({ i, t: Date.now() }); bmListSave(a);
+  try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
+  setCloudStatus('🔖 Saved: "' + bmWords(i).slice(0, 40) + '…" — tap 🔖 to come back', 'ok', 3500);
+  if (document.getElementById('bmPanel').classList.contains('show')) bmRender();
+}
+function bmDel(t) { bmListSave(bmList().filter(b => b.t !== t)); bmRender(); }
+function bmJump(i) {
+  const here = Math.max(posIdx, guideWordIdx());
+  if (Math.abs(here - i) > 3) bmSave(here); // "Where you were" = the spot you just left, so you can return
+  jumpToWord(i);
+  if (remote.role === 'phone') remoteSend('seek', { idx: i });
+  if (remote.role === 'mac') remoteSendPos();
+  bmClose();
+  setCloudStatus('🔖 Jumped to your bookmark', 'ok', 2500);
+}
+function bmRender() {
+  const p = document.getElementById('bmPanel');
+  const total = scriptWords.length || 1, pct = i => Math.round(i * 100 / total) + '% in';
+  const row = (i, label, delT) => `<div class="bm-row"><button class="bm-go" onclick="bmJump(${i})"><b>${label}</b><span>${bmEsc(bmWords(i))}…</span></button>` +
+    (delT ? `<button class="bm-del" onclick="bmDel(${delT})" title="Delete">✕</button>` : '') + '</div>';
+  let h = '<div class="bm-head"><b>🔖 Bookmarks</b><button onclick="bmClose()">✕</button></div>' +
+          '<button class="bm-add" onclick="bmAdd()">＋ Bookmark this spot</button>';
+  const list = bmList().sort((a, b) => a.i - b.i); // in script order
+  list.forEach((b, k) => { h += row(b.i, 'Bookmark ' + (k + 1) + ' · ' + pct(b.i), b.t); });
+  const auto = bmGet();
+  if (auto > 0) h += row(auto, '↩ Where you were (saved by itself) · ' + pct(auto));
+  h += '<p class="bm-tip">' + (list.length ? '' : 'No bookmarks yet. ') + 'Quick way: press and hold 🔖 to save the spot on the blue line.</p>';
+  p.innerHTML = h;
+}
+function bmOpen() {
+  if (!scriptWords.length) { setCloudStatus('Load a script first', 'warn', 3000); return; }
+  bmRender(); document.getElementById('bmPanel').classList.add('show');
+}
+function bmClose() { document.getElementById('bmPanel').classList.remove('show'); }
+(function bmButton() {
+  const btn = document.getElementById('bmBtn'); let timer = null, held = false;
+  btn.addEventListener('pointerdown', e => { held = false; clearTimeout(timer); timer = setTimeout(() => { held = true; bmAdd(); }, 550); });
+  const cancel = () => clearTimeout(timer);
+  btn.addEventListener('pointerleave', cancel); btn.addEventListener('pointercancel', cancel);
+  btn.addEventListener('pointerup', () => { cancel(); if (held) return; const p = document.getElementById('bmPanel'); p.classList.contains('show') ? bmClose() : bmOpen(); });
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+  // tap anywhere else closes the list
+  document.addEventListener('pointerdown', e => { const p = document.getElementById('bmPanel'); if (p.classList.contains('show') && !p.contains(e.target) && e.target !== btn) bmClose(); }, true);
+})();
 function userReset() {
   bmSave(Math.max(posIdx, guideWordIdx()), posIdx > 3);
   resetScroll(); posIdx = 0;
