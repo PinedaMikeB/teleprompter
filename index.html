@@ -171,8 +171,12 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
   background:var(--accent);color:#000;border:none;
 }
 .bottom-bar .rec-btn{
-  background:rgba(229,57,53,.8);color:#fff;border:none;
+  background:rgba(229,57,53,.8);color:#fff;border:none;font-size:0 !important;
+  display:flex;align-items:center;justify-content:center;
 }
+/* drawn shape instead of an emoji: circle = not recording, square = recording (tap to stop) */
+.bottom-bar .rec-btn::before{content:'';width:22px;height:22px;border-radius:50%;background:#fff;transition:all .2s}
+.bottom-bar .rec-btn.recording::before{width:18px;height:18px;border-radius:3px}
 .bottom-bar .rec-btn.recording{
   background:#e53935;animation:pulse-rec 1.5s infinite;
 }
@@ -338,7 +342,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
   <button class="play-btn" onclick="togglePlay()" id="playBtn" title="Play/Pause">▶</button>
   <button onclick="nudge(1)" title="Forward">⏩</button>
   <button id="bmBtn" title="Bookmarks: tap = list · press and hold = save this spot">🔖</button>
-  <button class="rec-btn" onclick="toggleRecording()" id="recBtn" title="Record">⏺</button>
+  <button class="rec-btn" onclick="toggleRecording()" id="recBtn" title="Record (circle) / Stop (square)"></button>
   <button onclick="toggleToolbar()" title="Toggle UI">👁</button>
 </div>
 
@@ -1822,7 +1826,7 @@ async function startRecording() {
 
     // UI updates
     document.getElementById('recBtn').classList.add('recording');
-    document.getElementById('recBtn').textContent = '⏹';
+    
     document.getElementById('recIndicator').classList.add('show');
     recTimerInterval = setInterval(updateRecTimer, 1000);
     updateRecTimer();
@@ -1843,7 +1847,7 @@ function stopRecording() {
   if (remote.role === 'mac') remoteSend('status', remoteMacStatus());
 
   document.getElementById('recBtn').classList.remove('recording');
-  document.getElementById('recBtn').textContent = '⏺';
+  
   document.getElementById('recIndicator').classList.remove('show');
 }
 
@@ -2365,6 +2369,14 @@ async function remoteLoop(role, room) {
   while (remote.role === role && remote.room === room) {
     try {
       const r = await fetch(`${remoteBase()}/remote/${room}/poll?since=${remote.since}&for=${role}`, { cache: 'no-store' });
+      if (r.status === 404 && role === 'phone') {
+        // The Mac's room isn't open right now (Mac page closed/reloading). Keep the same pairing and wait for it —
+        // the Mac reopens the SAME room by itself, so no code is ever needed again.
+        if (remote.macRec) recAlarm('Lost the link to the Mac while recording — check the Mac.');
+        remote.macRec = false; remotePhoneRecUI(); remotePill('🖥️ Waiting for the Mac…', 'warn');
+        await new Promise(res => setTimeout(res, 5000));
+        continue;
+      }
       if (r.status === 404) {
         const wasPhone = remote.role === 'phone', wasRec = remote.macRec;
         remoteStop(true);
@@ -2455,12 +2467,23 @@ function remoteRefresh() {
   if (remote.role === 'phone') remotePill(ok ? (remote.macRec ? '🖥️ Mac recording' : '🖥️ Mac ready') : '🖥️ Mac not answering', ok ? 'ok' : 'warn');
 }
 // ---- Mac side ----
-async function remoteStartMac() {
+async function remoteStartMac(auto) {
   const c = cloudCfg();
+  if (auto) {
+    // No click needed for the room, camera and mic (Chrome remembers those). Only the Raw Videos folder may
+    // need one click — then we ask on the first click anywhere on the Mac page.
+    let needClick = false;
+    try { const d = FS_SUPPORTED ? await fsGetDir() : null; if (d && (await d.queryPermission({ mode: 'readwrite' })) !== 'granted') needClick = true; } catch (e) {}
+    if (needClick) {
+      setCloudStatus('🖥️ Phone link is back on. Click once anywhere here to allow saving to Raw Videos (choose "Allow on every visit")', 'warn', 30000);
+      const once = async () => { removeEventListener('pointerdown', once, true); await ensureSaveFolderPermission(); setCloudStatus('✅ Raw Videos folder allowed', 'ok', 3000); };
+      addEventListener('pointerdown', once, true);
+    }
+  }
   if (!c.token) { alert('Put the access code in Settings → Server connection first.'); return; }
   // This click lets the browser open the camera, mic and save folder without asking again later
-  if (FS_SUPPORTED) { if (!(await fsGetDir())) await chooseSaveFolder(); await ensureSaveFolderPermission(); }
-  if (!cameraOn) await startCamera();
+  if (FS_SUPPORTED && !auto) { if (!(await fsGetDir())) await chooseSaveFolder(); await ensureSaveFolderPermission(); }
+  if (!cameraOn) { try { await startCamera(); } catch (e) {} }
   try { const a = await openRecordingAudio(); a.getTracks().forEach(t => t.stop()); } catch (e) {}
   try { closeRecordingAudio(); } catch (e) {}
   try {
@@ -2525,11 +2548,11 @@ function remotePhoneRecUI() {
   const btn = document.getElementById('recBtn'), ind = document.getElementById('recIndicator');
   clearInterval(remoteRecTimer);
   if (remote.macRec) {
-    btn.classList.add('recording'); btn.textContent = '⏹'; ind.classList.add('show');
+    btn.classList.add('recording'); ind.classList.add('show');
     const tick = () => { recStartTime = remote.macStart; updateRecTimer(); };
     tick(); remoteRecTimer = setInterval(tick, 1000);
   } else {
-    btn.classList.remove('recording'); btn.textContent = '⏺'; ind.classList.remove('show');
+    btn.classList.remove('recording'); ind.classList.remove('show');
   }
   remoteRefresh();
 }
@@ -2551,7 +2574,7 @@ function remoteResume() {
     const saved = JSON.parse(localStorage.getItem('tp_remote') || 'null');
     if (saved && saved.role === 'phone' && saved.room) return remoteStartPhone(saved.room);
     // The Mac needs one click again after a reload (the browser asks for camera/folder only on a click)
-    if (saved && saved.role === 'mac') { localStorage.removeItem('tp_remote'); setCloudStatus('📡 Recorder mode was on — open Settings and tap 🖥️ Make this Mac the recorder again', 'warn', 10000); }
+    if (saved && saved.role === 'mac') return remoteStartMac(true); // same room + same code as before, no click
   } catch (e) {}
 }
 

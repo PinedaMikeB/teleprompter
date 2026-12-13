@@ -258,3 +258,15 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
 - To measure: record a clap in front of the camera, then compare the audio spike time with the frame where the hands
   meet (ffmpeg audio envelope vs frames). An existing file can be fixed with
   `ffmpeg -i in.mp4 -itsoffset 0.<ms> -i in.mp4 -map 0:v -map 1:a -c copy out.mp4`. Cache `wotg-tp-v39`.
+
+## v40 — Clear record button + permanent pairing (Dec 13, 2026)
+- ⏺ button is now drawn with CSS: white CIRCLE = not recording, white SQUARE (pulsing red) = recording, tap to stop
+  (emoji ⏺/⏹ looked alike on iPhone). State = `.recording` class only; no textContent.
+- Server (Ryzen `/srv/apps/teleprompter-recorder/server.js`, backup `server.js.bak-20261213`, user service
+  `systemctl --user restart teleprompter-recorder`): pairing codes never expire; the Mac reopening its saved room
+  keeps the SAME 6-digit code (Mike's: 342355); a Mac room is kept 90 days idle (other rooms 12 h).
+- Mac: after a reload, recorder mode turns itself back on (`remoteStartMac(true)` from `remoteResume`) — same room,
+  same code, camera/mic without a click. If Chrome no longer allows the Raw Videos folder, the first click anywhere
+  on the Mac page asks for it (pick "Allow on every visit" so it never asks again).
+- Phone: if the Mac's room is closed (404) the phone keeps the pairing and waits ("Waiting for the Mac…"), retrying
+  every 5 s, instead of dropping the link and asking for the code. Cache `wotg-tp-v40`.
