@@ -2,7 +2,7 @@
 // WOTG Teleprompter — Service Worker
 // Auto-updating, network-first for app files
 // =============================================
-const CACHE_NAME = 'wotg-tp-v38';
+const CACHE_NAME = 'wotg-tp-v39';
 
 // Core assets to pre-cache for offline
 const PRECACHE = [

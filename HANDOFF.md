@@ -250,3 +250,11 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
 - While all is well: only a small blinking red dot (top-right, `#recIndicator`, timer text hidden) and a small
   "🖥️ Mac recording" tag next to it that blinks green (`.remote-pill.rec`). The big centered "● REC … MB" banner
   is gone in the OK state — `#recBanner` now shows ONLY for problems (red, blinking). Cache `wotg-tp-v38`.
+
+## v39 — Sound delay for lip sync (Dec 13, 2026)
+- The Sony ZV-E10 over USB delivers the picture later than the Yeti delivers the sound, so the voice comes before
+  the lips. Settings → "Sound delay (lip sync)" (`tp_av_delay`, 0–600 ms, default Off) adds a Web Audio DelayNode
+  after the limiter in `openRecordingAudio()`. Must be set on the computer that records (the Mac in phone-remote mode).
+- To measure: record a clap in front of the camera, then compare the audio spike time with the frame where the hands
+  meet (ffmpeg audio envelope vs frames). An existing file can be fixed with
+  `ffmpeg -i in.mp4 -itsoffset 0.<ms> -i in.mp4 -map 0:v -map 1:a -c copy out.mp4`. Cache `wotg-tp-v39`.

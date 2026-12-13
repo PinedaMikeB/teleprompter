@@ -479,6 +479,10 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
       </select>
     </div>
     <div class="setting-row">
+      <label>Sound delay (lip sync)<br><small style="opacity:.6;font-weight:400">if your voice comes before your lips — set on the computer that records</small></label>
+      <select id="avDelaySelect" onchange="localStorage.setItem('tp_av_delay', this.value)"><option value="0">Off</option><option value="50">50 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="200">200 ms</option><option value="250">250 ms</option><option value="300">300 ms</option><option value="350">350 ms</option><option value="400">400 ms</option><option value="450">450 ms</option><option value="500">500 ms</option><option value="550">550 ms</option><option value="600">600 ms</option></select>
+    </div>
+    <div class="setting-row">
       <label>🎤 Voice follow language</label>
       <select id="voiceLangSelect" onchange="localStorage.setItem('tp_voice_lang', this.value)">
         <option value="auto">Auto (from script)</option>
@@ -1372,7 +1376,12 @@ async function openRecordingAudio() {
     lim.attack.value = 0.001; lim.release.value = 0.06;
     const dest = ctx.createMediaStreamDestination();
     dest.channelCount = 2;
-    first.connect(gain); gain.connect(comp); comp.connect(lim); lim.connect(dest);
+    // Lip sync: the camera's picture reaches the computer a little late (USB camera), so the
+    // sound is held back by the same amount (Settings → Sound delay, tp_av_delay in ms)
+    const avDelay = Math.max(0, Math.min(1000, parseInt(localStorage.getItem('tp_av_delay') || '0', 10) || 0));
+    let last = lim;
+    if (avDelay > 0) { const dl = ctx.createDelay(1.5); dl.delayTime.value = avDelay / 1000; lim.connect(dl); last = dl; }
+    first.connect(gain); gain.connect(comp); comp.connect(lim); last.connect(dest);
     recAudioCtx = ctx;
     // keep the raw tracks so we can stop the mic later
     dest.stream._raw = raw;
@@ -2659,6 +2668,7 @@ async function init() {
   loadSettings();
   loadCloudSettings();
   document.getElementById('micBoostSelect').value = localStorage.getItem('tp_mic_boost') || '6';
+  document.getElementById('avDelaySelect').value = String(Math.round((parseInt(localStorage.getItem('tp_av_delay') || '0', 10) || 0) / 50) * 50);
   document.getElementById('noiseSelect').value = localStorage.getItem('tp_noise') === 'off' ? 'off' : 'on';
   document.getElementById('guardToggle').checked = localStorage.getItem('tp_rec_guard') !== 'off';
   document.getElementById('cleanToggle').checked = localStorage.getItem('tp_clean') !== 'off';
