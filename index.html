@@ -587,6 +587,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
 
 <script>
 // Phone-as-remote state (declared first: used by recording code in later scripts)
+var recSizes = []; // sizes of the last saved pieces (tiny = the camera picture froze)
 var recBytes = 0, recLastChunk = 0; // how much the recording has saved so far (shown on the phone)
 var remote = { lost: false, wantRec: 0, lastStatus: 0, lastBytes: -1, bytesSame: 0, role: null, room: null, code: '', macVoice: false, since: 0, macRec: false, macStart: 0, lastSeen: 0, timer: null, quiet: false };
 // =============================================
@@ -1205,7 +1206,16 @@ function cleanArm() {
     barsShow(false);
   }, 3000);
 }
-document.addEventListener('pointerdown', () => { if (!cleanOn()) return; barsShow(true); cleanArm(); }, true);
+let barsRevealAt = 0;
+document.addEventListener('pointerdown', () => {
+  if (!cleanOn()) return;
+  if (!toolbarVisible) barsRevealAt = Date.now();
+  barsShow(true); cleanArm();
+}, true);
+// swallow button presses right after the buttons slide in (a tap meant for the text landed on ⏺ by accident)
+document.addEventListener('click', e => {
+  if (Date.now() - barsRevealAt < 700 && e.target.closest && e.target.closest('#toolbar, #bottomBar')) { e.preventDefault(); e.stopPropagation(); }
+}, true);
 function toggleToolbar() {
   if (IS_IOS) { clearTimeout(cleanTimer); setTimeout(() => barsShow(false), 0); return; } // 👁 = hide now
   toolbarVisible = !toolbarVisible;
@@ -1217,7 +1227,9 @@ function toggleToolbar() {
 // CAMERA
 // =============================================
 let cameraDenied = false; // you said "Don't Allow" — don't keep asking every tap
+const CAM_LOCKED_MSG = '📷 The camera stays on while recording — stop recording first';
 async function toggleCamera() {
+  if (isRecording && cameraOn) { setCloudStatus(CAM_LOCKED_MSG, 'warn', 4000); if (remote.role === 'mac') remoteSend('note', { text: CAM_LOCKED_MSG, kind: 'warn' }); return; }
   if (cameraOn) { stopCamera(); return; }
   // Phone is the remote: the Mac's camera records, so the phone camera isn't needed
   if (remote.role === 'phone') {
@@ -1230,6 +1242,8 @@ async function toggleCamera() {
 
 async function startCamera(facingMode) {
   facingMode = facingMode || localStorage.getItem('tp_cam_facing') || 'user';
+  // Swapping/restarting the camera mid-recording kills the recorded picture — keep the running one
+  if (isRecording && cameraStream && cameraStream.getVideoTracks().some(t => t.readyState === 'live')) { setCloudStatus(CAM_LOCKED_MSG, 'warn', 4000); return; }
   try {
     if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); }
     // A camera picked in Settings (e.g. the ZV-E10 on the Mac) wins; otherwise front/back camera
@@ -1274,6 +1288,8 @@ function fitFrameGuide() {
 }
 addEventListener('resize', () => { if (document.body.classList.contains('framing')) fitFrameGuide(); });
 function stopCamera() {
+  // Never switch the camera off mid-recording — the video would go blank and only sound would be saved (Dec 13)
+  if (isRecording) { setCloudStatus(CAM_LOCKED_MSG, 'warn', 4000); return; }
   toggleFraming(false);
   if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
   document.body.classList.remove('camera-on');
@@ -1757,7 +1773,7 @@ async function startRecording() {
 
     mediaRecorder.ondataavailable = e => {
       if (!e.data || !e.data.size) return;
-      recBytes += e.data.size; recLastChunk = Date.now();
+      recBytes += e.data.size; recLastChunk = Date.now(); recSizes.push(e.data.size); if (recSizes.length > 6) recSizes.shift();
       const id = recId, seq = recSeq++, blob = e.data;
       recSaveChain = recSaveChain.then(async () => {
         let liveSaved = false, dbSaved = false;
@@ -1809,7 +1825,7 @@ async function startRecording() {
       }
     }));
 
-    recBytes = 0; recLastChunk = Date.now();
+    recBytes = 0; recLastChunk = Date.now(); recSizes = [];
     try { [...cameraStream.getTracks(), ...(recAudioStream ? recAudioStream.getTracks() : [])].forEach(t => t.addEventListener('ended', () => {
       if (isRecording) recAlarm(`The ${t.kind === 'audio' ? 'microphone' : 'camera'} disconnected during the recording — check it now.`); })); } catch (e) {}
     mediaRecorder.start(REC_SLICE_MS);
@@ -2388,7 +2404,11 @@ async function remoteLoop(role, room) {
       const j = await r.json();
       fails = 0;
       remote.lastSeen = j.otherSeen ? Date.now() - (j.now - j.otherSeen) : 0;
-      for (const m of j.msgs) { remote.since = Math.max(remote.since, m.n); try { await remoteHandle(m); } catch (e) { console.warn('remote msg', e); } }
+      for (const m of j.msgs) {
+        remote.since = Math.max(remote.since, m.n);
+        if (m.t && j.now && j.now - m.t > 10000 && ['start', 'stop', 'voice', 'seek', 'halt', 'alarm'].includes(m.type)) continue; // stale
+        try { await remoteHandle(m); } catch (e) { console.warn('remote msg', e); }
+      }
       remoteRefresh();
     } catch (e) {
       fails++; remotePill('📡 No internet — retrying…', 'warn');
@@ -2482,10 +2502,12 @@ async function remoteStartMac(auto) {
   }
   if (!c.token) { alert('Put the access code in Settings → Server connection first.'); return; }
   // This click lets the browser open the camera, mic and save folder without asking again later
-  if (FS_SUPPORTED && !auto) { if (!(await fsGetDir())) await chooseSaveFolder(); await ensureSaveFolderPermission(); }
-  if (!cameraOn) { try { await startCamera(); } catch (e) {} }
-  try { const a = await openRecordingAudio(); a.getTracks().forEach(t => t.stop()); } catch (e) {}
-  try { closeRecordingAudio(); } catch (e) {}
+  if (!isRecording) { // while recording, only reconnect — touching the camera/mic here would break the recording
+    if (FS_SUPPORTED && !auto) { if (!(await fsGetDir())) await chooseSaveFolder(); await ensureSaveFolderPermission(); }
+    if (!cameraOn) { try { await startCamera(); } catch (e) {} }
+    try { const a = await openRecordingAudio(); a.getTracks().forEach(t => t.stop()); } catch (e) {}
+    try { closeRecordingAudio(); } catch (e) {}
+  }
   try {
     const keep = localStorage.getItem('tp_mac_room') || '';
     const r = await fetch(`${c.url}/remote/open`, { method: 'POST', headers: { 'X-TP-Token': c.token, 'Content-Type': 'text/plain' }, body: JSON.stringify({ room: keep }) });
@@ -2630,17 +2652,23 @@ function recAlarm(msg) {
     setTimeout(() => alert('⚠️ ' + msg), 10);
   }
 }
+// Normal pieces are megabytes; when the camera freezes or drops, pieces fall to a few dozen KB (sound only)
+function picFrozen(now) {
+  if (!isRecording || now - recStartTime < 15000 || recSizes.length < 3) return false;
+  return recSizes.slice(-2).every(s => s < 250 * 1024);
+}
 // Is the recording really running and saving video right now?
 function remoteChunkAge(now) { return remote.chunkAgo >= 0 ? remote.chunkAgo + (now - remote.lastStatus) : 0; }
 function recProblem(now) {
   if (remote.role === 'phone') {
     if (!remote.macRec) return 'NOT RECORDING — the Mac is not recording. Press ⏺ first, wait for "● REC on Mac", then read.';
     if (now - remote.lastStatus > 12000) return 'Lost contact with the Mac — the text was stopped. Check that the Mac is still recording.';
-    if (remoteChunkAge(now) > 15000 || remote.bytesSame >= 4) return 'The Mac recording is STUCK (no video saved) — the text was stopped. Stop and press ⏺ again.';
+    if (remoteChunkAge(now) > 15000) return 'The Mac recording is STUCK (no video saved) — the text was stopped. Stop and press ⏺ again.';
     return '';
   }
   if (remote.lost) return 'NOT connected to the Mac — NOT recording. Reconnect first.';
   if (!isRecording) return 'NOT RECORDING — press ⏺ first, then read.';
+  if (picFrozen(now)) return 'The camera picture STOPPED (frozen) — only sound is recording. Check the camera, then stop and record again.';
   if (recLastChunk && now - recLastChunk > 15000) return 'Recording is STUCK (no video saved) — the text was stopped. Stop and press ⏺ again.';
   return '';
 }
@@ -2665,13 +2693,14 @@ setInterval(() => {
     } else if (remote.macRec) {
       const stale = now - remote.lastStatus;
       if (stale > 12000) recAlarm('Lost contact with the Mac — check that it is still recording before you continue.');
-      else if (remoteChunkAge(now) > 15000 || remote.bytesSame >= 4) recAlarm('The Mac recording is STUCK (no video saved for 15 s) — stop and press ⏺ again.');
+      else if (remoteChunkAge(now) > 15000) recAlarm('The Mac recording is STUCK (no video saved for 15 s) — stop and press ⏺ again.');
       else recBannerSet(''); // all good: only the small dot + "Mac recording" tag show
     } else if (!remote.wantRec) recBannerSet('');
   } else if (remote.lost) {
     recBannerSet('⚠️ NOT connected to the Mac — NOT recording', 'bad');
   } else if (isRecording) {
     if (recLastChunk && now - recLastChunk > 15000) recAlarm('Recording is STUCK (no video saved for 15 s) — stop and press ⏺ again.');
+    else if (picFrozen(now)) recAlarm('The camera picture STOPPED (frozen) — only sound is recording. Check the camera, then stop and record again.');
     else recBannerSet(''); // all good: only the small red dot shows
   } else recBannerSet('');
 }, 1000);

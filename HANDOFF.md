@@ -270,3 +270,19 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   on the Mac page asks for it (pick "Allow on every visit" so it never asks again).
 - Phone: if the Mac's room is closed (404) the phone keeps the pairing and waits ("Waiting for the Mac…"), retrying
   every 5 s, instead of dropping the link and asking for the code. Cache `wotg-tp-v40`.
+
+## v41 — False "stuck", phantom record, blank picture (Dec 13, 2026)
+- **False "Mac recording is STUCK":** the `bytesSame` counter fired because the phone gets 3–5 status messages per
+  4–6 s piece. Removed; "stuck" now = Mac's `chunkAgo` + age of the status > 15 s only (server log proved pieces kept coming).
+- **Recording started without pressing ⏺ (phone sent `start` at 12:27:29 and 12:28:03):** on iPhone the hidden bars
+  slide back on the first tap, so a double-tap on the text near the bottom hit ⏺. Now clicks on the toolbar/bottom bar
+  within 700 ms of the bars reappearing are swallowed. Also: both sides ignore command messages (start/stop/voice/seek/
+  halt/alarm) older than 10 s by server time, so nothing old is ever replayed after a reconnect.
+- **Picture went blank at 1:52 in "2026-12-13 12-28 Who God is.mp4" (sound continued to 3:28):** macOS log shows Chrome's
+  page stopped the ZV-E10 capture at 12:30:51 (AVCaptureSession stopRunning + new camera permission requests) — i.e.
+  the page called stopCamera/startCamera mid-recording (📷 button, "C" key or camera menu). `startCamera` stops the old
+  tracks, but MediaRecorder still uses them → video ends. Now stopCamera/toggleCamera/startCamera refuse while recording.
+  "Make this Mac the recorder" while recording only reconnects (no camera/mic changes).
+- **Frozen/missing picture alarm:** `picFrozen()` — last 2 saved pieces < 250 KB (normal ≈ 5–7 MB per piece) after
+  15 s → alarm + text stops (Mac sends `alarm` to the phone).
+- ZV-E10 over USB delivers 1280×720 MJPEG to Chrome (not 1080p). Cache `wotg-tp-v41`.
