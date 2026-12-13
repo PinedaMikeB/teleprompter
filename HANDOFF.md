@@ -286,3 +286,15 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
 - **Frozen/missing picture alarm:** `picFrozen()` — last 2 saved pieces < 250 KB (normal ≈ 5–7 MB per piece) after
   15 s → alarm + text stops (Mac sends `alarm` to the phone).
 - ZV-E10 over USB delivers 1280×720 MJPEG to Chrome (not 1080p). Cache `wotg-tp-v41`.
+
+## v42 — Camera can't silently die before recording (Dec 13, 2026)
+- "2026-12-13 12-41 Who God is.mp4" had NO video at all. macOS log: the ZV-E10 stream started 12:36:14 and Chrome
+  stopped it at 12:41:02 — 33 s BEFORE record was pressed (12:41:35). `startCamera()` stopped the old tracks first and
+  then asked again; the Sony is "opened for exclusive access" and needs a moment, so the new request failed, leaving
+  `cameraStream` = a dead stream. `startRecording` only checked `cameraStream` existed → recorded sound only.
+- Fixes: `cameraLive()` (a live video track); `startCamera` keeps an already-live same camera (no restart), otherwise
+  stops → waits 400 ms → `camGet()` retries 5× (800 ms apart); busy ≠ denied (only NotAllowedError sets `cameraDenied`);
+  warns (and tells the phone) when the chosen Sony isn't available and another camera is used; `startRecording` refuses
+  without a live picture; camera watchdog every 4 s on the recording computer turns a dead camera back on while NOT
+  recording. Chrome site permissions (Profile 38) are already permanent for camera, mic and the Raw Videos folder.
+- Cache `wotg-tp-v42`.

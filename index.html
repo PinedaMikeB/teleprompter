@@ -1240,22 +1240,49 @@ async function toggleCamera() {
   await startCamera();
 }
 
+// Is there a camera picture right now (not just a dead, stopped stream)?
+function cameraLive() { return !!(cameraStream && cameraStream.getVideoTracks().some(t => t.readyState === 'live')); }
+// The Sony over USB can only be opened by one program at a time and needs a moment after being released —
+// so retry a few times instead of failing silently (Dec 13: that left a dead stream and a recording with no picture)
+async function camGet(c) {
+  let last;
+  for (let k = 0; k < 5; k++) {
+    try { return await navigator.mediaDevices.getUserMedia(c); }
+    catch (e) { last = e; if (['NotAllowedError', 'SecurityError'].includes(e.name)) throw e; await new Promise(r => setTimeout(r, 800)); }
+  }
+  throw last;
+}
+let camStarting = false;
 async function startCamera(facingMode) {
+  const explicitFacing = !!facingMode;
   facingMode = facingMode || localStorage.getItem('tp_cam_facing') || 'user';
+  // Same camera already running → keep it (restarting the Sony is what broke the picture)
+  const wantId = localStorage.getItem('tp_cam') || '';
+  const curTrack = cameraStream && cameraStream.getVideoTracks()[0];
+  if (!explicitFacing && curTrack && curTrack.readyState === 'live' && (!wantId || (curTrack.getSettings().deviceId === wantId))) {
+    cameraOn = true; document.body.classList.add('camera-on'); document.getElementById('cameraBtn').classList.add('active');
+    return;
+  }
+  if (camStarting) return; camStarting = true;
+  try { return await startCameraNow(facingMode); } finally { camStarting = false; }
+}
+async function startCameraNow(facingMode) {
   // Swapping/restarting the camera mid-recording kills the recorded picture — keep the running one
   if (isRecording && cameraStream && cameraStream.getVideoTracks().some(t => t.readyState === 'live')) { setCloudStatus(CAM_LOCKED_MSG, 'warn', 4000); return; }
   try {
-    if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); }
+    if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; await new Promise(r => setTimeout(r, 400)); }
     // A camera picked in Settings (e.g. the ZV-E10 on the Mac) wins; otherwise front/back camera
     const camId = localStorage.getItem('tp_cam') || '';
     const vid = { width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:30} };
     let stream;
     if (camId) {
-      try { stream = await navigator.mediaDevices.getUserMedia({ video: Object.assign({ deviceId: { exact: camId } }, vid), audio: false }); }
+      try { stream = await camGet({ video: Object.assign({ deviceId: { exact: camId } }, vid), audio: false }); }
       catch (e) { console.warn('Chosen camera not found — using default', e); }
+      if (!stream) { const m = '📷 Your chosen camera (Sony) is not available — using another camera. Check the Sony.'; setCloudStatus(m, 'warn', 8000); if (remote.role === 'mac') remoteSend('note', { text: m, kind: 'warn' }); }
     }
-    if (!stream) stream = await navigator.mediaDevices.getUserMedia({ video: Object.assign({ facingMode: facingMode }, vid), audio: false });
+    if (!stream) stream = await camGet({ video: Object.assign({ facingMode: facingMode }, vid), audio: false });
     cameraStream = stream;
+    cameraDenied = false;
     const video = document.getElementById('cameraVideo');
     video.srcObject = stream;
     video.style.transform = facingMode === 'user' ? 'scaleX(-1)' : 'none';
@@ -1265,8 +1292,13 @@ async function startCamera(facingMode) {
     localStorage.setItem('tp_cam_facing', facingMode);
     loadMics();
   } catch (err) {
-    cameraDenied = true;
-    setCloudStatus('📷 Camera not allowed — tap 📷 again if you want to allow it', 'warn', 6000);
+    if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+      cameraDenied = true;
+      setCloudStatus('📷 Camera not allowed — tap 📷 again if you want to allow it', 'warn', 6000);
+    } else {
+      setCloudStatus('📷 Camera busy or unplugged — retrying… (close other apps using the camera)', 'warn', 6000);
+      if (remote.role === 'mac') remoteSend('note', { text: '📷 Mac camera busy or unplugged — retrying…', kind: 'warn' });
+    }
     console.error('Camera error:', err);
   }
 }
@@ -1725,8 +1757,8 @@ async function startRecording() {
     await ensureSaveFolderPermission();
   }
   // Ensure camera is on
-  if (!cameraOn) await startCamera();
-  if (!cameraStream) {
+  if (!cameraLive()) await startCamera();
+  if (!cameraLive()) {
     recAlarm('NOT RECORDING — the camera is not available. Allow the camera (or pick it in Settings → Camera) and press ⏺ again.');
     return;
   }
@@ -2657,6 +2689,15 @@ function picFrozen(now) {
   if (!isRecording || now - recStartTime < 15000 || recSizes.length < 3) return false;
   return recSizes.slice(-2).every(s => s < 250 * 1024);
 }
+// Camera watchdog: on the recording computer, if the picture died while NOT recording, turn it back on by itself
+setInterval(async () => {
+  if (isRecording || camStarting || IS_IOS || remote.role === 'phone') return;
+  const want = cameraOn || remote.role === 'mac';
+  if (want && !cameraLive() && !cameraDenied) {
+    await startCamera();
+    if (cameraLive()) { setCloudStatus('📷 Camera picture was lost — turned it back on', 'warn', 5000); if (remote.role === 'mac') remoteSend('note', { text: '📷 Mac camera was off — turned it back on', kind: 'warn' }); }
+  }
+}, 4000);
 // Is the recording really running and saving video right now?
 function remoteChunkAge(now) { return remote.chunkAgo >= 0 ? remote.chunkAgo + (now - remote.lastStatus) : 0; }
 function recProblem(now) {
