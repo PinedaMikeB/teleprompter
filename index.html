@@ -484,7 +484,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
     </div>
     <div class="setting-row">
       <label>Sound delay (lip sync)<br><small style="opacity:.6;font-weight:400">if your voice comes before your lips — set on the computer that records</small></label>
-      <select id="avDelaySelect" onchange="localStorage.setItem('tp_av_delay', this.value)"><option value="0">Off</option><option value="50">50 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="200">200 ms</option><option value="250">250 ms</option><option value="300">300 ms</option><option value="350">350 ms</option><option value="400">400 ms</option><option value="450">450 ms</option><option value="500">500 ms</option><option value="550">550 ms</option><option value="600">600 ms</option></select>
+      <select id="avDelaySelect" onchange="this.value === 'auto' ? localStorage.removeItem('tp_av_delay') : localStorage.setItem('tp_av_delay', this.value)"><option value="auto">Auto (100 ms with the Sony)</option><option value="0">Off</option><option value="50">50 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="200">200 ms</option><option value="250">250 ms</option><option value="300">300 ms</option><option value="350">350 ms</option><option value="400">400 ms</option><option value="450">450 ms</option><option value="500">500 ms</option><option value="550">550 ms</option><option value="600">600 ms</option></select>
     </div>
     <div class="setting-row">
       <label>🎤 Voice follow language</label>
@@ -1384,6 +1384,7 @@ async function loadMics() {
 // Clean, studio-style mic: no phone-call processing (echo cancel / auto volume /
 // noise gate all make voices sound thin and "pumping"), 48 kHz, stereo out,
 // plus optional boost and a gentle compressor so the level stays even (like OBS).
+const SONY_AV_DELAY = 100; // ms — sound held back so it matches the Sony's late picture
 async function openRecordingAudio() {
   const micId = localStorage.getItem('tp_mic') || '';
   const constraints = {
@@ -1430,7 +1431,11 @@ async function openRecordingAudio() {
     dest.channelCount = 2;
     // Lip sync: the camera's picture reaches the computer a little late (USB camera), so the
     // sound is held back by the same amount (Settings → Sound delay, tp_av_delay in ms)
-    const avDelay = Math.max(0, Math.min(1000, parseInt(localStorage.getItem('tp_av_delay') || '0', 10) || 0));
+    // Measured Dec 13 2026 with a clap: the Sony ZV-E10's picture arrives ~100 ms after the Yeti's sound.
+    // Unless set by hand in Settings, use 100 ms with the Sony and 0 with any other camera.
+    const avSet = localStorage.getItem('tp_av_delay');
+    let camLabel = ''; try { camLabel = (cameraStream && cameraStream.getVideoTracks()[0].label) || ''; } catch (e) {}
+    const avDelay = Math.max(0, Math.min(1000, avSet !== null ? (parseInt(avSet, 10) || 0) : (/ZV-E10|Sony/i.test(camLabel) ? SONY_AV_DELAY : 0)));
     let last = lim;
     if (avDelay > 0) { const dl = ctx.createDelay(1.5); dl.delayTime.value = avDelay / 1000; lim.connect(dl); last = dl; }
     first.connect(gain); gain.connect(comp); comp.connect(lim); last.connect(dest);
@@ -2761,7 +2766,7 @@ async function init() {
   loadSettings();
   loadCloudSettings();
   document.getElementById('micBoostSelect').value = localStorage.getItem('tp_mic_boost') || '6';
-  document.getElementById('avDelaySelect').value = String(Math.round((parseInt(localStorage.getItem('tp_av_delay') || '0', 10) || 0) / 50) * 50);
+  { const s = localStorage.getItem('tp_av_delay'); document.getElementById('avDelaySelect').value = s === null ? 'auto' : String(Math.round((parseInt(s, 10) || 0) / 50) * 50); }
   document.getElementById('noiseSelect').value = localStorage.getItem('tp_noise') === 'off' ? 'off' : 'on';
   document.getElementById('guardToggle').checked = localStorage.getItem('tp_rec_guard') !== 'off';
   document.getElementById('cleanToggle').checked = localStorage.getItem('tp_clean') !== 'off';

@@ -298,3 +298,11 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   without a live picture; camera watchdog every 4 s on the recording computer turns a dead camera back on while NOT
   recording. Chrome site permissions (Profile 38) are already permanent for camera, mic and the Raw Videos folder.
 - Cache `wotg-tp-v42`.
+
+## v43 — Lip sync measured: 100 ms (Dec 13, 2026)
+- Clap test "2026-12-13 12-50 Who God is.mp4": clap sound at 17.13 s; hands meet between frames 17.19 and 17.23 s
+  (~17.21 s) → the Sony ZV-E10 picture is ~80–100 ms behind the Yeti sound. `SONY_AV_DELAY = 100`.
+- Sound delay setting now defaults to **Auto**: 100 ms when the recording camera's label matches /ZV-E10|Sony/, else 0.
+  Choosing a value in Settings overrides it (`tp_av_delay`); "Auto" removes the override.
+- To re-measure: clap once on camera; audio onset = sharpest high-frequency jump; hands-meet frame from a
+  `select='between(t,A,B)'` + `drawtext=%{pts}` + `tile` contact sheet. Cache `wotg-tp-v43`.
