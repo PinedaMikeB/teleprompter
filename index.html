@@ -484,7 +484,7 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
     </div>
     <div class="setting-row">
       <label>Sound delay (lip sync)<br><small style="opacity:.6;font-weight:400">if your voice comes before your lips — set on the computer that records</small></label>
-      <select id="avDelaySelect" onchange="this.value === 'auto' ? localStorage.removeItem('tp_av_delay') : localStorage.setItem('tp_av_delay', this.value)"><option value="auto">Auto (100 ms with the Sony)</option><option value="0">Off</option><option value="50">50 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="200">200 ms</option><option value="250">250 ms</option><option value="300">300 ms</option><option value="350">350 ms</option><option value="400">400 ms</option><option value="450">450 ms</option><option value="500">500 ms</option><option value="550">550 ms</option><option value="600">600 ms</option></select>
+      <select id="avDelaySelect" onchange="this.value === 'auto' ? localStorage.removeItem('tp_av_delay') : localStorage.setItem('tp_av_delay', this.value)"><option value="auto">Auto (60 ms with the Sony)</option><option value="0">Off</option><option value="50">50 ms</option><option value="100">100 ms</option><option value="150">150 ms</option><option value="200">200 ms</option><option value="250">250 ms</option><option value="300">300 ms</option><option value="350">350 ms</option><option value="400">400 ms</option><option value="450">450 ms</option><option value="500">500 ms</option><option value="550">550 ms</option><option value="600">600 ms</option></select>
     </div>
     <div class="setting-row">
       <label>🎤 Voice follow language</label>
@@ -1384,7 +1384,7 @@ async function loadMics() {
 // Clean, studio-style mic: no phone-call processing (echo cancel / auto volume /
 // noise gate all make voices sound thin and "pumping"), 48 kHz, stereo out,
 // plus optional boost and a gentle compressor so the level stays even (like OBS).
-const SONY_AV_DELAY = 100; // ms — sound held back so it matches the Sony's late picture
+const SONY_AV_DELAY = 60; // ms — the Sony picture runs 0–100 ms behind the sound (varies per session); 60 keeps both cases invisible
 async function openRecordingAudio() {
   const micId = localStorage.getItem('tp_mic') || '';
   const constraints = {

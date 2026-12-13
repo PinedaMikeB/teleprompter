@@ -306,3 +306,9 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   Choosing a value in Settings overrides it (`tp_av_delay`); "Auto" removes the override.
 - To re-measure: clap once on camera; audio onset = sharpest high-frequency jump; hands-meet frame from a
   `select='between(t,A,B)'` + `drawtext=%{pts}` + `tile` contact sheet. Cache `wotg-tp-v43`.
+
+## v44 — Lip sync is variable → Auto 60 ms (Dec 13, 2026)
+- Second clap test "2026-12-13 12-54 Who God is.mp4" (recorded with NO delay): clap 9.42 s, hands meet 9.39–9.43 s →
+  in sync. First test (12-50): sound 60–100 ms early. So the Sony's USB delay varies per session (0–100 ms).
+- Viewers notice sound >~45 ms EARLY but not up to ~100+ ms LATE, so `SONY_AV_DELAY = 60` keeps both cases invisible.
+  Re-test with a clap if a recording ever looks off. Cache `wotg-tp-v44`.
