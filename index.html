@@ -7,7 +7,7 @@
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0a0a0a">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
@@ -152,8 +152,9 @@ body.voice-on .scroll-content .w.read{opacity:.4;transition:opacity .3s}
 }
 
 /* === BOTTOM BAR === */
+.bottom-bar.hidden{transform:translateY(120%)}
 .bottom-bar{
-  position:fixed;bottom:0;left:0;right:0;z-index:100;
+  position:fixed;bottom:0;left:0;right:0;z-index:100;transition:transform .3s;
   display:flex;align-items:center;justify-content:center;gap:8px;
   padding:10px 16px 24px;
   background:linear-gradient(transparent,rgba(0,0,0,.6) 40%);
@@ -494,6 +495,10 @@ body:not(.camera-on) .bottom-bar{background:linear-gradient(transparent,var(--bg
       <input type="checkbox" id="guardToggle" onchange="localStorage.setItem('tp_rec_guard', this.checked ? 'on' : 'off')" style="width:22px;height:22px;accent-color:var(--accent)">
     </div>
     <div class="setting-row">
+      <label>Hide buttons by themselves (iPhone)<br><small style="opacity:.6;font-weight:400">tap the screen to show them</small></label>
+      <input type="checkbox" id="cleanToggle" onchange="localStorage.setItem('tp_clean', this.checked ? 'on' : 'off'); if (!this.checked) barsShow(true)" style="width:22px;height:22px;accent-color:var(--accent)">
+    </div>
+    <div class="setting-row">
       <label>Noise Removal</label>
       <select id="noiseSelect" onchange="localStorage.setItem('tp_noise', this.value)">
         <option value="on">On (like OBS)</option>
@@ -657,7 +662,7 @@ const defaults = {
 function placeGuide(s) {
   s = s || JSON.parse(localStorage.getItem('tp_settings')||'null') || defaults;
   const tb = document.getElementById('toolbar');
-  const below = (tb && !tb.classList.contains('hidden')) ? tb.offsetHeight + 6 : 6;
+  const below = (!IS_IOS && tb && !tb.classList.contains('hidden')) ? tb.offsetHeight + 6 : 6; // iPhone: bars float over the text and hide by themselves
   // iPhone/iPad: the top edge gets cropped (rounded corners / rig frame) — keep the line a bit lower
   const g = IS_IOS ? `calc(${s.guide}% + ${IOS_GUIDE_DROP}vh)` : `${s.guide}%`;
   document.getElementById('guideLine').style.top = `max(${g}, ${below + (IS_IOS ? 40 : 0)}px)`;
@@ -736,6 +741,11 @@ function inOwnWindow() {
     (window.toolbar && window.toolbar.visible === false);
 }
 function openOwnWindow() {
+  if (IS_IOS) {
+    if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) { setCloudStatus('✅ Already full screen (opened from the Home Screen)', 'ok', 3000); return; }
+    alert('Full screen on iPhone (no browser bars):\n\n1. Tap the Share button (square with an arrow) at the top of Chrome (in Safari it is at the bottom)\n2. Tap "Add to Home Screen" (scroll down the list if it is not there), then "Add"\n3. Close the browser and open "Teleprompter" from your Home Screen\n\nFirst time there: put your access code in ⚙️ Settings and connect to the Mac again (the Home Screen app keeps its own settings).');
+    return;
+  }
   if (isRecording) { setCloudStatus('Stop recording first, then switch windows', 'warn', 4000); return; }
   if (inOwnWindow()) {
     if (document.fullscreenElement) document.exitFullscreen();
@@ -1170,7 +1180,26 @@ function toggleTheme() {
   localStorage.setItem('tp_theme', isLight ? 'light' : 'dark');
 }
 
+// iPhone: clean screen — both button bars hide 3 s after your last tap; tap anywhere to bring them back
+let cleanTimer = null;
+function cleanOn() { return IS_IOS && localStorage.getItem('tp_clean') !== 'off'; }
+function barsShow(show) {
+  toolbarVisible = show;
+  document.getElementById('toolbar').classList.toggle('hidden', !show);
+  document.getElementById('bottomBar').classList.toggle('hidden', !show);
+}
+function cleanArm() {
+  clearTimeout(cleanTimer);
+  if (!cleanOn()) return;
+  cleanTimer = setTimeout(function hide() {
+    // keep the buttons while a list, settings or the script editor is open
+    if (document.querySelector('#settingsOverlay.show, .modal-overlay.show, #bmPanel.show')) { cleanTimer = setTimeout(hide, 1500); return; }
+    barsShow(false);
+  }, 3000);
+}
+document.addEventListener('pointerdown', () => { if (!cleanOn()) return; barsShow(true); cleanArm(); }, true);
 function toggleToolbar() {
+  if (IS_IOS) { clearTimeout(cleanTimer); setTimeout(() => barsShow(false), 0); return; } // 👁 = hide now
   toolbarVisible = !toolbarVisible;
   document.getElementById('toolbar').classList.toggle('hidden', !toolbarVisible);
   placeGuide();
@@ -2632,6 +2661,8 @@ async function init() {
   document.getElementById('micBoostSelect').value = localStorage.getItem('tp_mic_boost') || '6';
   document.getElementById('noiseSelect').value = localStorage.getItem('tp_noise') === 'off' ? 'off' : 'on';
   document.getElementById('guardToggle').checked = localStorage.getItem('tp_rec_guard') !== 'off';
+  document.getElementById('cleanToggle').checked = localStorage.getItem('tp_clean') !== 'off';
+  cleanArm(); // iPhone: buttons slide away after 3 s
   document.getElementById('voiceLangSelect').value = localStorage.getItem('tp_voice_lang') || 'auto';
   loadMics();
   showSaveFolder();

@@ -233,3 +233,15 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   left becomes "Where you were". On the phone remote the jump is sent to the Mac (`seek`).
 - Bookmarks are word positions: editing the text of a script shifts them.
 - Cache `wotg-tp-v36`.
+
+## v37 — Clean screen on iPhone (Dec 13, 2026)
+- iPhone/iPad (`IS_IOS`): top toolbar AND bottom bar slide away 3 s after the last tap (`cleanArm`/`barsShow`);
+  any tap brings them back. They stay while Settings, the script editor or the 🔖 list is open. 👁 hides them at once.
+  Settings → "Hide buttons by themselves (iPhone)" (`tp_clean`, on by default). Why: in the glass rig (↕ flip) the
+  bottom bar lands at the top of the reflection, right over the reading line.
+- On iPhone the reading line no longer moves when the bars show/hide (bars float over the text).
+- ⛶ on iPhone: explains Add to Home Screen (Chrome: Share at the top; Safari: Share at the bottom) — the Home Screen
+  app opens with no browser bars. Note: the Home Screen app has its own storage (enter the access code + pair again).
+- Status bar style `black` (page starts below the status bar in the Home Screen app). Cache `wotg-tp-v37`.
+- Lesson: an apostrophe inside a single-quoted alert string broke the whole page — always run the syntax check
+  (`node --check` on the extracted <script> blocks) AFTER the last edit.
