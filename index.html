@@ -873,6 +873,8 @@ function bmAdd() {
   const i = guideWordIdx();
   const a = bmList().filter(b => Math.abs(b.i - i) > 3); // same spot again = just refresh it
   a.push({ i, t: Date.now() }); bmListSave(a);
+  // On the Mac: bookmarking a spot also moves the phone there (Mike browses on the Mac, the phone follows)
+  if (remote.role === 'mac') { voiceFloor = i; remoteSend('goto', { idx: i }); remoteSendPos(); }
   try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
   setCloudStatus('🔖 Saved: "' + bmWords(i).slice(0, 40) + '…" — tap 🔖 to come back', 'ok', 3500);
   if (document.getElementById('bmPanel').classList.contains('show')) bmRender();
@@ -884,9 +886,9 @@ function bmJump(i) {
   if (Math.abs(here - i) > 3) bmSave(here); // "Where you were" = the spot you just left, so you can return
   jumpToWord(i);
   if (remote.role === 'phone') remoteSend('seek', { idx: i });
-  if (remote.role === 'mac') remoteSendPos();
+  if (remote.role === 'mac') { remoteSend('goto', { idx: i }); remoteSendPos(); }
   bmClose();
-  setCloudStatus('🔖 Jumped to your bookmark', 'ok', 2500);
+  setCloudStatus(remote.role === 'mac' ? '🔖 Jumped there — the phone moved too' : '🔖 Jumped to your bookmark', 'ok', 2500);
 }
 function bmRender() {
   const p = document.getElementById('bmPanel');
@@ -2484,7 +2486,7 @@ async function remoteLoop(role, room) {
       remote.lastSeen = j.otherSeen ? Date.now() - (j.now - j.otherSeen) : 0;
       for (const m of j.msgs) {
         remote.since = Math.max(remote.since, m.n);
-        if (m.t && j.now && j.now - m.t > 10000 && ['start', 'stop', 'voice', 'seek', 'halt', 'alarm'].includes(m.type)) continue; // stale
+        if (m.t && j.now && j.now - m.t > 10000 && ['start', 'stop', 'voice', 'seek', 'halt', 'alarm', 'goto'].includes(m.type)) continue; // stale
         try { await remoteHandle(m); } catch (e) { console.warn('remote msg', e); }
       }
       remoteRefresh();
@@ -2529,6 +2531,11 @@ async function remoteHandle(m) {
       document.getElementById('voiceBtn').classList.toggle('active', remote.macVoice);
       remote.macStart = d.rec ? Date.now() - Math.max(0, (d.now || 0) - (d.start || 0)) : 0;
       remotePhoneRecUI();
+    } else if (m.type === 'goto' && m.data && scriptWords.length) {
+      const i = m.data.idx | 0;
+      voiceFloor = i; jumpToWord(i);
+      const a = bmList().filter(b => Math.abs(b.i - i) > 3); a.push({ i, t: Date.now() }); bmListSave(a); // keep it as a bookmark here too
+      setCloudStatus('🖥️ The Mac moved you to: "' + bmWords(i).slice(0, 40) + '…"', 'ok', 4000);
     } else if (m.type === 'alarm' && m.data && m.data.text) {
       recAlarmAt = 0; recAlarm(String(m.data.text)); // a problem the Mac noticed itself
     } else if (m.type === 'pos' && m.data && scriptWords.length) {

@@ -331,3 +331,10 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
 - Voice follow guard: `locateSpoken` never searches before `max(voiceFloor, sectionStartOf(voiceIdx))` — it can't be
   pulled back into an earlier point by a repeated phrase. `voiceFloor` = spot you tapped (bmJump) or the phone's `seek`
   (Mac side); scrolling back by hand lowers it. Navigation itself is tap-only, no voice. Cache `wotg-tp-v46`.
+
+## v47 — Bookmark on the Mac → phone jumps there (Dec 27, 2026)
+- In recorder mode, bookmarking on the Mac (hold 🔖 / ＋ Bookmark this spot) or tapping Intro/Point/bookmark in the
+  Mac's 🔖 list sends `goto {idx}` to the phone. The phone jumps there (explicit — unlike far `pos` updates, which it
+  ignores), sets `voiceFloor`, saves it as a bookmark too, and shows "The Mac moved you to: …". `goto` older than 10 s is
+  ignored like other commands. Tested with the real "Gift of Salvation" script: phone lands on the exact word.
+  Cache `wotg-tp-v47`.
