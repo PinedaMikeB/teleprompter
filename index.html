@@ -88,6 +88,8 @@ body.voice-on .scroll-content .w.read{opacity:.4;transition:opacity .3s}
 #bmPanel .bm-go span{font-size:15px;line-height:1.3}
 #bmPanel .bm-del{background:#2a2a2a;border-radius:10px;padding:0 14px;opacity:.7}
 #bmPanel .bm-tip{font-size:12px;opacity:.55;margin:8px 2px 2px}
+#bmPanel .bm-points{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:6px;margin-bottom:4px}
+#bmPanel .bm-point{background:#1e3a4a;align-items:center;padding:14px 8px}#bmPanel .bm-point span{font-weight:700;font-size:16px}
 
 /* === GUIDE LINE === */
 .guide-line{
@@ -843,6 +845,7 @@ function manualMoved() {
     if (!scriptWords.length) return;
     const i = guideWordIdx();
     if (i < posIdx - 3) bmSave(posIdx, true);
+    if (i < voiceFloor) voiceFloor = i; // you scrolled back on purpose — voice follow may follow you there
     voiceIdx = i; posIdx = i; voiceTarget = scrollY;
     scriptWords.forEach((w, k) => w.el.classList.toggle('read', k < i));
     voiceFreshStart();
@@ -876,6 +879,7 @@ function bmAdd() {
 }
 function bmDel(t) { bmListSave(bmList().filter(b => b.t !== t)); bmRender(); }
 function bmJump(i) {
+  voiceFloor = i;
   const here = Math.max(posIdx, guideWordIdx());
   if (Math.abs(here - i) > 3) bmSave(here); // "Where you were" = the spot you just left, so you can return
   jumpToWord(i);
@@ -889,8 +893,12 @@ function bmRender() {
   const total = scriptWords.length || 1, pct = i => Math.round(i * 100 / total) + '% in';
   const row = (i, label, delT) => `<div class="bm-row"><button class="bm-go" onclick="bmJump(${i})"><b>${label}</b><span>${bmEsc(bmWords(i))}…</span></button>` +
     (delT ? `<button class="bm-del" onclick="bmDel(${delT})" title="Delete">✕</button>` : '') + '</div>';
-  let h = '<div class="bm-head"><b>🔖 Bookmarks</b><button onclick="bmClose()">✕</button></div>' +
-          '<button class="bm-add" onclick="bmAdd()">＋ Bookmark this spot</button>';
+  let h = '<div class="bm-head"><b>🔖 Go to</b><button onclick="bmClose()">✕</button></div>';
+  if (scriptSections.length) {
+    h += '<div class="bm-points">' + scriptSections.map(s => `<button class="bm-go bm-point" onclick="bmJump(${s.i})"><span>${bmEsc(s.title)}</span></button>`).join('') + '</div>';
+    h += '<p class="bm-tip" style="margin:12px 2px 4px">Your bookmarks</p>';
+  }
+  h += '<button class="bm-add" onclick="bmAdd()">＋ Bookmark this spot</button>';
   const list = bmList().sort((a, b) => a.i - b.i); // in script order
   list.forEach((b, k) => { h += row(b.i, 'Bookmark ' + (k + 1) + ' · ' + pct(b.i), b.t); });
   const auto = bmGet();
@@ -978,7 +986,38 @@ function renderScriptWords(el, text) {
   }
   el.appendChild(frag);
   voiceIdx = 0;
+  scriptSections = findSections(text);
+  voiceFloor = 0;
 }
+// ---- Points in the script ("3. LIVE OUT THE PURPOSE…", "Part 1: INTRODUCTION") → one tap jumps there ----
+let scriptSections = []; // [{title, i}] i = word index where the point starts
+function sectionTitle(line) {
+  const t = line.trim();
+  const m = /^(\d{1,2})[.)]\s+(.+)$/.exec(t);
+  if (m) {
+    const words = m[2].split(/\s+/), up = [];
+    for (const w of words) { if (/[a-z]/.test(w)) break; up.push(w); } // the ALL-CAPS heading before the sermon text
+    const title = up.length >= 2 ? up.join(' ') : words.slice(0, 8).join(' ') + (words.length > 8 ? '…' : '');
+    return m[1] + '. ' + title.replace(/[.:]+$/, '');
+  }
+  if (/^(part|point|bahagi)\s*\d+/i.test(t) || /^(introduction|conclusion|closing|summary|invitation|prayer)\b/i.test(t))
+    return t.length > 70 ? t.slice(0, 70) + '…' : t;
+  return null;
+}
+// Just "Intro, Point 1, Point 2, Point 3…": Intro = the start of the script; a point = a line that starts with
+// "1. " / "2. " / "3. " (the first time each number appears) — e.g. "3. LIVE OUT THE PURPOSE OF YOUR SALVATION"
+function findSections(text) {
+  const out = [{ title: 'Intro', i: 0 }], seen = new Set(); let i = 0;
+  for (const line of String(text || '').split('\n')) {
+    const m = /^\s*(\d{1,2})[.)]\s+\S/.exec(line);
+    if (m && !seen.has(m[1])) { seen.add(m[1]); out.push({ title: 'Point ' + m[1], i }); }
+    for (const w of line.split(/\s+/)) if (w && normWord(w)) i++; // count words exactly like the word list above
+  }
+  return out.length > 1 ? out : [];
+}
+// Start of the point you are in (voice follow never goes back before it)
+function sectionStartOf(idx) { let s = 0; for (const x of scriptSections) if (x.i <= idx) s = x.i; return s; }
+let voiceFloor = 0; // set when you tap a point/bookmark: voice follow stays at or after it
 
 function scriptLang() {
   const pick = localStorage.getItem('tp_voice_lang') || 'auto';
@@ -1011,7 +1050,9 @@ function locateSpoken(spoken) {
   const tail = spoken.slice(-6);
   const last = tail[tail.length - 1];
   // Look a little back and ahead normally; up to ~400 words back for a retake (needs a strong match)
-  const from = Math.max(0, voiceIdx - 400), to = Math.min(scriptWords.length - 1, voiceIdx + 40);
+  // never back past the start of the point you are in, or the spot you jumped to (repeated phrases elsewhere)
+  const floor = Math.max(voiceFloor, sectionStartOf(voiceIdx));
+  const from = Math.max(0, floor, voiceIdx - 400), to = Math.min(scriptWords.length - 1, voiceIdx + 40);
   let best = -1, bestScore = -1e9, bestRaw = 0;
   for (let end = from; end <= to; end++) {
     if (!wordsMatch(last, scriptWords[end].n)) continue;   // must land exactly on the last word said
@@ -2466,7 +2507,7 @@ async function remoteHandle(m) {
     else if (m.type === 'stop' && isRecording) { stopRecording(); if (voiceOn) stopVoiceFollow(); }
     else if (m.type === 'voice') { toggleVoiceFollow(); }
     else if (m.type === 'halt') { if (voiceOn) stopVoiceFollow(); } // the phone saw the recording isn't running
-    else if (m.type === 'seek' && m.data) { jumpToWord(m.data.idx | 0); if (voiceOn && voicePaused) toggleVoicePause(); }
+    else if (m.type === 'seek' && m.data) { voiceFloor = m.data.idx | 0; jumpToWord(m.data.idx | 0); if (voiceOn && voicePaused) toggleVoicePause(); } // the phone put you here: listen from here on
     if (['start', 'stop', 'hello', 'ping', 'voice', 'halt'].includes(m.type)) remoteSend('status', remoteMacStatus());
     if (m.type === 'voice' && voiceOn) remoteSendPos();
     if (m.type === 'hello') remoteSendScript();

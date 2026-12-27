@@ -322,3 +322,12 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   full). Reopened via the launcher command (Profile 38 + `#token=`) → v45. Server (`server.js.bak-20261227`): `/remote/open`
   with no room now reuses the most recent paired room (with a code), so a Mac that lost its saved room gets the SAME
   room + code (342355) back and the phone keeps working.
+
+## v46 — Jump to Intro / Point 1 / 2 / 3 (Dec 27, 2026)
+- 🔖 tap → "Go to": buttons **Intro, Point 1, Point 2, Point 3** (Mike asked for just these). `findSections()` runs in
+  `renderScriptWords`: Intro = word 0; a point = a line starting "N. " / "N) " (first time each number appears), e.g.
+  "3. LIVE OUT THE PURPOSE OF YOUR SALVATION". Word index counted with `normWord` exactly like `scriptWords`.
+  Tested on "Understanding The Gift of Salvation": Point 3 lands on "3. LIVE OUT THE PURPOSE…".
+- Voice follow guard: `locateSpoken` never searches before `max(voiceFloor, sectionStartOf(voiceIdx))` — it can't be
+  pulled back into an earlier point by a repeated phrase. `voiceFloor` = spot you tapped (bmJump) or the phone's `seek`
+  (Mac side); scrolling back by hand lowers it. Navigation itself is tap-only, no voice. Cache `wotg-tp-v46`.
