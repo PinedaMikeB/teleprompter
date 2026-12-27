@@ -318,3 +318,7 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   which never got `tp_rec_token` → "Make this Mac the recorder" hit a dead-end alert. Now it asks for the code once
   (prompt) and saves it; the auto-resume stays silent. Best way to open on the Mac remains
   `/Volumes/Wotg Drive Mike/obs/Open Teleprompter.command` (Profile 38 + `#token=`). Cache `wotg-tp-v45`.
+- Dec 27: Profile 38's local storage had lost `tp_rec_token`, `tp_remote` and `tp_mac_room` (cause unknown; drive not
+  full). Reopened via the launcher command (Profile 38 + `#token=`) → v45. Server (`server.js.bak-20261227`): `/remote/open`
+  with no room now reuses the most recent paired room (with a code), so a Mac that lost its saved room gets the SAME
+  room + code (342355) back and the phone keeps working.
