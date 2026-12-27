@@ -312,3 +312,9 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   in sync. First test (12-50): sound 60–100 ms early. So the Sony's USB delay varies per session (0–100 ms).
 - Viewers notice sound >~45 ms EARLY but not up to ~100+ ms LATE, so `SONY_AV_DELAY = 60` keeps both cases invisible.
   Re-test with a clap if a recording ever looks off. Cache `wotg-tp-v44`.
+
+## v45 — Missing access code (Dec 27, 2026)
+- Mike opened the app in a normal Chrome tab of a different Chrome profile (not the launcher's Profile 38 app window),
+  which never got `tp_rec_token` → "Make this Mac the recorder" hit a dead-end alert. Now it asks for the code once
+  (prompt) and saves it; the auto-resume stays silent. Best way to open on the Mac remains
+  `/Volumes/Wotg Drive Mike/obs/Open Teleprompter.command` (Profile 38 + `#token=`). Cache `wotg-tp-v45`.

@@ -2525,7 +2525,7 @@ function remoteRefresh() {
 }
 // ---- Mac side ----
 async function remoteStartMac(auto) {
-  const c = cloudCfg();
+  let c = cloudCfg();
   if (auto) {
     // No click needed for the room, camera and mic (Chrome remembers those). Only the Raw Videos folder may
     // need one click — then we ask on the first click anywhere on the Mac page.
@@ -2537,7 +2537,15 @@ async function remoteStartMac(auto) {
       addEventListener('pointerdown', once, true);
     }
   }
-  if (!c.token) { alert('Put the access code in Settings → Server connection first.'); return; }
+  if (!c.token) {
+    // This browser/profile never got the access code (the Mac launcher normally passes it) — ask for it once, right here
+    if (auto) return;
+    const t = (prompt('This browser does not have the teleprompter access code yet.\nType it once (it is remembered).\n\nTip: open the teleprompter with the "Open Teleprompter" shortcut — it fills this in by itself.') || '').trim();
+    if (!t) return;
+    localStorage.setItem('tp_rec_token', t);
+    c = cloudCfg();
+    try { const el = document.getElementById('recTokenInput'); if (el) el.value = t; } catch (e) {}
+  }
   // This click lets the browser open the camera, mic and save folder without asking again later
   if (!isRecording) { // while recording, only reconnect — touching the camera/mic here would break the recording
     if (FS_SUPPORTED && !auto) { if (!(await fsGetDir())) await chooseSaveFolder(); await ensureSaveFolderPermission(); }
