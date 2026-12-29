@@ -1849,6 +1849,12 @@ async function startRecording() {
           recLive = await fh.createWritable(); recLiveOk = true; recLiveName = dir.name;
         }
       } catch (e) { console.warn('Live save to folder unavailable', e); recLive = null; recLiveOk = false; }
+      if (!recLiveOk && !IS_IOS) {
+        // No drive folder → it would save on the Mac. Don't record; tell Mike instead.
+        recAlarm('NOT RECORDING — cannot save to the external drive ("Raw Videos"). Check the Wotg drive is plugged in (Settings → Save videos to), then press ⏺ again.');
+        try { closeRecordingAudio(); } catch (e) {}
+        return;
+      }
     }
 
     mediaRecorder.ondataavailable = e => {
@@ -1859,9 +1865,12 @@ async function startRecording() {
         let liveSaved = false, dbSaved = false;
         if (recLive && recLiveOk) {
           try { await recLive.write(blob); liveSaved = true; }
-          catch (err) { console.error('Live write failed', err); recLiveOk = false; }
+          catch (err) { console.error('Live write failed', err); recLiveOk = false;
+            recAlarm('Saving to the external drive FAILED — check the Wotg drive. The video is now kept on the Mac as an emergency copy.'); }
         }
-        try {
+        // Dec 29 2026: when the video is going straight to the external drive, keep NOTHING on the Mac.
+        // The Mac's own storage is only an emergency copy if the drive write fails (or for cloud upload).
+        if (!liveSaved || recSessionCloud) try {
           await chunkPut({ recId: id, seq, blob }); dbSaved = true;
           const s = await sessGet(id);
           if (s) { s.count = Math.max(s.count || 0, seq + 1); await sessPut(s); }
@@ -1916,7 +1925,7 @@ async function startRecording() {
     if (recSessionCloud) setCloudStatus('☁️ Saving live to server ✓');
     else {
       const dir = FS_SUPPORTED ? await fsGetDir() : null;
-      if (dir) setCloudStatus(`💾 Recording — backup saved every 4 sec, will save to "${dir.name}"`, 'ok', 6000);
+      if (dir) setCloudStatus(recLiveOk ? `💾 Recording straight to "${dir.name}" on the external drive — nothing kept on the Mac` : `💾 Recording — backup saved every 4 sec, will save to "${dir.name}"`, 'ok', 6000);
       else setCloudStatus('💾 Saving on this device only (server not set up in Settings)', 'warn', 6000);
     }
 

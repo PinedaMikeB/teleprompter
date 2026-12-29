@@ -338,3 +338,10 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   ignores), sets `voiceFloor`, saves it as a bookmark too, and shows "The Mac moved you to: …". `goto` older than 10 s is
   ignored like other commands. Tested with the real "Gift of Salvation" script: phone lands on the exact word.
   Cache `wotg-tp-v47`.
+
+## v48 — Nothing saved on the Mac (Dec 29, 2026)
+- While the live write to the chosen folder (Raw Videos on the Wotg drive) works, pieces are NO LONGER copied into
+  IndexedDB on the Mac (Chrome profile on the internal drive). IndexedDB is now only an emergency copy if the drive write
+  fails mid-recording (alarm: "Saving to the external drive FAILED…") or for cloud upload.
+- On a computer, a recording that can't open the folder for live writing is refused (alarm "NOT RECORDING — cannot save to
+  the external drive") instead of falling back to the Mac/Downloads. Cache `wotg-tp-v48`.
