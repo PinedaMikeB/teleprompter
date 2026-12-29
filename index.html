@@ -121,8 +121,8 @@ body.voice-on .scroll-content .w.read{opacity:.4;transition:opacity .3s}
 .cloud-pill.show{display:block}
 .cloud-pill.warn{background:rgba(180,110,0,.92)}
 #recBanner{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:70;display:none;padding:8px 16px;border-radius:22px;
-  font:800 15px system-ui;color:#fff;background:rgba(200,30,30,.92);box-shadow:0 4px 18px rgba(0,0,0,.4);white-space:nowrap;pointer-events:none}
-#recBanner.show{display:block}#recBanner.ok{background:rgba(20,120,50,.92)}
+  font:800 15px system-ui;color:#fff;background:rgba(200,30,30,.92);box-shadow:0 4px 18px rgba(0,0,0,.4);white-space:normal;text-align:center;max-width:90vw;width:max-content;pointer-events:none}
+#recBanner.show{display:block}#recBanner.ok{background:rgba(20,120,50,.92)}#recBanner:not(.bad):not(.ok){background:rgba(180,110,0,.92)}
 #recBanner.bad{background:#d40000;animation:recBlink 1s steps(2) infinite}
 @keyframes recBlink{50%{opacity:.35}}
 .remote-pill{position:fixed;top:8px;right:34px;z-index:101;display:none;padding:3px 9px;border-radius:12px;font-size:11px;background:rgba(40,40,40,.85);color:#fff;cursor:pointer}
@@ -2744,14 +2744,15 @@ function recBeep() {
 }
 function recAlarm(msg) {
   if (recGuardOn()) haltPrompter();
-  recBannerSet('⚠️ ' + msg.split(' — ')[0], 'bad');
+  recBannerSet('⚠️ ' + msg, 'bad');
   try { navigator.vibrate && navigator.vibrate([400, 200, 400]); } catch (e) {}
   if (Date.now() - recAlarmAt > 15000) {
     recAlarmAt = Date.now();
     // The Mac in recorder mode: no pop-up there (it would freeze the page) — the phone shows it instead
     if (remote.role === 'mac') { remoteSend('alarm', { text: msg }); return; }
     if (remote.role !== 'mac') recBeep();
-    setTimeout(() => alert('⚠️ ' + msg), 10);
+    // Dec 29: never a pop-up (alert) while recording — it froze the phone page, so it stopped hearing the Mac
+    if (!isRecording && !(remote.role === 'phone' && remote.macRec)) setTimeout(() => alert('⚠️ ' + msg), 10);
   }
 }
 // Normal pieces are megabytes; when the camera freezes or drops, pieces fall to a few dozen KB (sound only)
@@ -2773,7 +2774,7 @@ function remoteChunkAge(now) { return remote.chunkAgo >= 0 ? remote.chunkAgo + (
 function recProblem(now) {
   if (remote.role === 'phone') {
     if (!remote.macRec) return 'NOT RECORDING — the Mac is not recording. Press ⏺ first, wait for "● REC on Mac", then read.';
-    if (now - remote.lastStatus > 12000) return 'Lost contact with the Mac — the text was stopped. Check that the Mac is still recording.';
+    if (now - remote.lastStatus > 45000) return 'Lost contact with the Mac for 45 s — the text was stopped. Check that the Mac is still recording.';
     if (remoteChunkAge(now) > 15000) return 'The Mac recording is STUCK (no video saved) — the text was stopped. Stop and press ⏺ again.';
     return '';
   }
@@ -2803,7 +2804,8 @@ setInterval(() => {
       remote.wantRec = 0; recAlarm('The Mac did NOT start recording — check the Mac (camera, save folder) and press ⏺ again.');
     } else if (remote.macRec) {
       const stale = now - remote.lastStatus;
-      if (stale > 12000) recAlarm('Lost contact with the Mac — check that it is still recording before you continue.');
+      if (stale > 45000) recAlarm('Lost contact with the Mac for 45 s — check that it is still recording before you continue.');
+      else if (stale > 12000) recBannerSet('📶 Reconnecting to the Mac… (the Mac keeps recording on its own)', '');
       else if (remoteChunkAge(now) > 15000) recAlarm('The Mac recording is STUCK (no video saved for 15 s) — stop and press ⏺ again.');
       else recBannerSet(''); // all good: only the small dot + "Mac recording" tag show
     } else if (!remote.wantRec) recBannerSet('');

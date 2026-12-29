@@ -345,3 +345,10 @@ Lesson from "Trust God's Word": Mike read Point 2 (02:24–03:10) but no file wa
   fails mid-recording (alarm: "Saving to the external drive FAILED…") or for cloud upload.
 - On a computer, a recording that can't open the folder for live writing is refused (alarm "NOT RECORDING — cannot save to
   the external drive") instead of falling back to the Mac/Downloads. Cache `wotg-tp-v48`.
+
+## v49 — Phone network blips ≠ "lost the Mac" (Dec 29, 2026)
+- During a 20-min recording the phone got "Lost contact with the Mac" at 13:13:35 although the Mac kept saving pieces
+  every ~5 s (server log) — the phone's own connection paused >12 s. The blocking alert() then froze the phone page
+  (no pings/polls), making it worse. Now: stale 12–45 s = orange "Reconnecting to the Mac… (the Mac keeps recording on
+  its own)", no text stop; alarm + text stop only after 45 s. No alert() pop-ups while recording (banner shows the full
+  message instead, wraps). Cache `wotg-tp-v49`.
